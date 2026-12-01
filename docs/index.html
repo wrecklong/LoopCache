@@ -1,0 +1,1204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Let the Loop Decide: Training-Free Loop-Guided Caching for Looped Diffusion Transformers</title>
+<meta name="description" content="LoopCache: a training-free cache for looped diffusion transformers that lets each image's loop update decide when caching starts.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@500..700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital@0;1&display=swap">
+<style>
+/* Layout: the academic project-page form, centred: a 1120px band for figures, 1320px for image rows, an 860px
+   reading column; the 100 sampling steps drawn as a row of cells (blue: full step, violet: skipped) recur wherever
+   the page talks about steps. */
+:root {
+  --bg: #ffffff;
+  --surface: #f4f7fd;
+  --ink: #1c2b33;
+  --ink-2: #3d4651;
+  --muted: #5d6976;
+  --line: #dde4ee;
+  --full: #2f70ff;
+  --full-tint: #e8efff;
+  --ours: #a169da;
+  --ours-ink: #7340b8;
+  --ours-tint: #f2eafb;
+  --cached: #d6c3f0;
+  --other: #b7c7e6;
+  --pp-fill: #fde9dc;
+  --pp-line: #e0773b;
+  --warn: #b84d00;
+  --paper: #ffffff;
+  --overlay: rgba(14, 20, 26, 0.66);
+  --shadow: 0 1px 2px rgba(16, 30, 45, 0.06), 0 8px 28px rgba(16, 30, 45, 0.08);
+  --font-display: "Instrument Sans", "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-body: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-math: "STIX Two Text", "Times New Roman", Times, serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1419; --surface: #141c25; --ink: #e5ebf1; --ink-2: #c1cbd6; --muted: #8f9baa; --line: #263241;
+    --full: #6d9bff; --full-tint: #16264a; --ours: #a97fe3; --ours-ink: #c6a6f1; --ours-tint: #241c36;
+    --cached: #4c3c70; --other: #4a5d7e; --pp-fill: #3a281c; --pp-line: #f19a62; --warn: #ff9b57;
+    --paper: #ffffff; --overlay: rgba(8, 11, 15, 0.72); --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 28px rgba(0, 0, 0, 0.35);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f1419; --surface: #141c25; --ink: #e5ebf1; --ink-2: #c1cbd6; --muted: #8f9baa; --line: #263241;
+  --full: #6d9bff; --full-tint: #16264a; --ours: #a97fe3; --ours-ink: #c6a6f1; --ours-tint: #241c36;
+  --cached: #4c3c70; --other: #4a5d7e; --pp-fill: #3a281c; --pp-line: #f19a62; --warn: #ff9b57;
+  --paper: #ffffff; --overlay: rgba(8, 11, 15, 0.72); --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 28px rgba(0, 0, 0, 0.35);
+  color-scheme: dark;
+}
+*, *::before, *::after { box-sizing: border-box; }
+:root { padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); }
+[hidden] { display: none !important; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font-family: var(--font-body); font-size: 1.0625rem; line-height: 1.65;
+  -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
+}
+img { max-width: 100%; }
+a { color: var(--ours-ink); text-underline-offset: 0.18em; }
+:focus-visible { outline: 2px solid var(--ours); outline-offset: 2px; }
+p { margin: 0 0 1em; }
+button { font: inherit; }
+.wrap, .wrap-wide, .wrap-text {
+  margin-inline: auto;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.wrap { max-width: 1152px; }
+.wrap-wide { max-width: 1352px; }
+.wrap-text { max-width: 892px; }
+.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.caption { font-size: 0.875rem; line-height: 1.55; color: var(--muted); margin: 14px auto 0; max-width: 860px; text-align: center; text-wrap: pretty; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* section heads */
+section { padding-block: clamp(56px, 7vw, 96px) 0; }
+.head { text-align: center; max-width: 860px; margin: 0 auto; }
+.eyebrow { display: block; margin-bottom: 10px; font: 500 0.75rem/1.2 var(--font-mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--ours-ink); }
+h2, h3 { font-family: var(--font-display); text-wrap: balance; color: var(--ink); }
+h2 { font-weight: 650; font-size: clamp(1.7rem, 1.2rem + 1.5vw, 2.35rem); letter-spacing: -0.02em; line-height: 1.12; margin: 0; }
+h3 { font-weight: 620; font-size: 1.2rem; letter-spacing: -0.006em; line-height: 1.3; margin: 0; }
+.intro { margin: 16px auto 0; max-width: 760px; color: var(--ink-2); text-wrap: pretty; }
+
+/* hero */
+.hero { padding-block: clamp(48px, 8vw, 104px) 0; text-align: center; }
+.hero h1 { margin: 0 auto; font-family: var(--font-display); color: var(--ink); }
+.hero .t-main { display: block; font-weight: 700; font-size: clamp(2.7rem, 1.3rem + 5.6vw, 5.4rem); line-height: 1; letter-spacing: -0.035em; text-wrap: balance; }
+.hero .t-main em { font-style: normal; color: var(--ours-ink); }
+.hero .t-sub { display: block; margin: 0.7em auto 0; max-width: 30ch; font-weight: 520; font-size: clamp(1.1rem, 0.85rem + 1.1vw, 1.6rem); line-height: 1.28; letter-spacing: -0.008em; color: var(--ink-2); text-wrap: balance; }
+.authors { margin: 32px 0 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 26px; font-size: 1.125rem; }
+.authors span { white-space: nowrap; }
+sup { font-size: 0.66em; line-height: 0; }
+.affils { margin: 8px 0 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 22px; color: var(--muted); font-size: 0.975rem; }
+.links { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 28px; }
+.btn {
+  display: inline-flex; align-items: center; gap: 0.5em; min-height: 42px; padding: 0 18px;
+  border: 1px solid var(--ink); border-radius: 999px; background: var(--ink); color: var(--bg);
+  font: 500 0.95rem/1 var(--font-body); text-decoration: none; cursor: pointer; transition: transform 0.15s, background-color 0.15s;
+}
+.btn svg { width: 17px; height: 17px; flex: none; }
+.btn:hover { transform: translateY(-1px); }
+.btn.is-ghost { background: transparent; color: var(--ink); border-color: var(--line); }
+.btn.is-ghost:hover { border-color: var(--ink-2); }
+.btn[aria-disabled="true"] { background: transparent; color: var(--muted); border: 1px dashed var(--line); cursor: default; transform: none; }
+.btn .soon { font: 400 0.72rem/1 var(--font-mono); color: var(--muted); }
+
+/* steps drawn as a bar: warm-up then cached phase, same height, a 2px gap between */
+.strip { display: flex; gap: 2px; height: 8px; width: 100%; }
+.strip i { display: block; height: 100%; }
+.strip .s-full { width: calc(var(--w) * 1%); background: var(--full); border-radius: 2px 0 0 2px; }
+.strip .s-cached { flex: 1; background: var(--cached); border-radius: 0 2px 2px 0; }
+.strip-wrap { position: relative; }
+.strip-wrap .s-mark { position: absolute; top: -5px; height: 18px; width: 2px; margin-left: -1px; background: var(--ink); border-radius: 1px; }
+
+/* compare slider: full model below, the other image above, clipped right of the divider */
+.cmp { position: relative; aspect-ratio: 1; overflow: hidden; border-radius: 8px; background: var(--surface); cursor: ew-resize; touch-action: pan-y; user-select: none; -webkit-user-select: none; --pos: 50%; }
+.cmp img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+.cmp .cmp-b { clip-path: inset(0 0 0 var(--pos)); }
+.cmp-bar { position: absolute; top: 0; bottom: 0; left: var(--pos); width: 2px; margin-left: -1px; background: #ffffff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.2); pointer-events: none; }
+.cmp-bar::after {
+  content: ""; position: absolute; top: 50%; left: 50%; width: 28px; height: 28px; border-radius: 50%; transform: translate(-50%, -50%);
+  background: #ffffff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Cpath d='M11 9l-5 5 5 5M17 9l5 5-5 5' fill='none' stroke='%231c2b33' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 28px 28px no-repeat;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+.cmp-tag { position: absolute; top: 8px; padding: 4px 7px; border-radius: 5px; background: var(--overlay); color: #ffffff; font: 500 0.6875rem/1 var(--font-mono); pointer-events: none; white-space: nowrap; }
+.cmp-tag.l { left: 8px; }
+.cmp-tag.r { right: 8px; }
+
+/* teaser */
+.teaser { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 18px; margin-top: 44px; }
+.tcard { margin: 0; min-width: 0; display: grid; grid-template-rows: auto auto auto 1fr; }
+.tcard .cmp { box-shadow: var(--shadow); }
+.tcard .meta { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin: 12px 0 7px; font: 400 0.78rem/1.2 var(--font-mono); color: var(--muted); }
+.tcard .meta b { font-weight: 500; color: var(--ink); }
+.tcard figcaption { margin-top: 9px; font-size: 0.8125rem; line-height: 1.45; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+@media (max-width: 1000px) { .teaser { grid-template-columns: repeat(6, minmax(0, 1fr)); } .tcard { grid-column: span 2; } .tcard:nth-child(4) { grid-column: 2 / span 2; } }
+@media (max-width: 620px) { .teaser { grid-template-columns: repeat(2, minmax(0, 1fr)); } .tcard, .tcard:nth-child(4) { grid-column: auto; } .tcard:nth-child(5) { grid-column: 1 / -1; width: calc(50% - 9px); justify-self: center; } }
+.legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 20px; margin-top: 22px; font-size: 0.8125rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 7px; }
+.sw { display: inline-block; width: 18px; height: 8px; border-radius: 2px; }
+.sw.full { background: var(--full); }
+.sw.skip { background: var(--cached); }
+.sw.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ours); }
+
+/* tl;dr + numbers */
+.tldr { margin: 40px auto 0; max-width: 820px; text-align: center; font-size: clamp(1.08rem, 1rem + 0.3vw, 1.22rem); line-height: 1.6; color: var(--ink-2); text-wrap: pretty; }
+.tldr strong { color: var(--ink); }
+.stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; max-width: 1000px; margin: 40px auto 0; padding: 0; }
+.stats > div { padding: 22px 20px 20px; border-radius: 14px; background: var(--surface); text-align: center; min-width: 0; }
+.stats dt { font: 500 0.72rem/1.2 var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.stats dd { margin: 10px 0 8px; font: 700 clamp(1.6rem, 1.2rem + 1.3vw, 2.2rem)/1.05 var(--font-display); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; color: var(--ink); }
+.stats dd .sep { color: var(--muted); font-weight: 500; padding: 0 0.15em; }
+.stats p { margin: 0; font-size: 0.85rem; line-height: 1.5; color: var(--muted); }
+@media (max-width: 760px) { .stats { grid-template-columns: 1fr; } }
+
+/* abstract */
+.abstract { margin: 26px auto 0; text-align: justify; hyphens: auto; -webkit-hyphens: auto; font-size: 1.07rem; line-height: 1.75; color: var(--ink-2); }
+
+/* warm-up explorer */
+.band-tint { background: var(--surface); padding-block: clamp(56px, 7vw, 92px); margin-top: clamp(56px, 7vw, 96px); }
+.band-tint + section { padding-top: clamp(56px, 7vw, 92px); }
+.ex-control { max-width: 720px; margin: 34px auto 0; }
+.ex-control label { display: block; text-align: center; font-weight: 500; }
+.ex-control output { font-family: var(--font-mono); font-weight: 500; color: var(--ink); }
+.ex-control input[type="range"] { width: 100%; margin: 12px 0 0; accent-color: var(--full); }
+.ex-ticks { position: relative; height: 18px; font: 400 0.75rem/1 var(--font-mono); color: var(--muted); }
+.ex-ticks span { position: absolute; transform: translateX(-50%); top: 0; }
+.ex-ticks span.on { color: var(--ink); font-weight: 500; }
+.ex-presets { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 12px; }
+.chip { border: 1px solid var(--line); background: var(--bg); color: var(--ink-2); border-radius: 999px; padding: 6px 13px; font: 500 0.8125rem/1.2 var(--font-body); cursor: pointer; }
+.chip:hover { border-color: var(--ink-2); }
+.chip[aria-pressed="true"] { border-color: var(--full); color: var(--ink); background: var(--full-tint); }
+.ex-panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(4, auto); column-gap: 24px; margin: 34px auto 0; max-width: 1000px; }
+.ex-panel { display: grid; grid-row: span 4; grid-template-rows: subgrid; row-gap: 14px; margin: 0; min-width: 0; background: var(--bg); border-radius: 14px; padding: 18px; box-shadow: var(--shadow); }
+@media (max-width: 760px) {
+  .ex-panels { grid-template-columns: 1fr; grid-template-rows: none; row-gap: 20px; }
+  .ex-panel { grid-row: auto; grid-template-rows: none; }
+}
+.ex-head h3 { font-size: 1.05rem; }
+.ex-head p { margin: 3px 0 0; font-size: 0.85rem; line-height: 1.45; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ex-imgs { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 12px; align-items: end; }
+.ex-imgs figure { margin: 0; min-width: 0; }
+.ex-imgs img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; background: var(--surface); }
+.ex-imgs figcaption { margin-top: 6px; font: 400 0.75rem/1.3 var(--font-mono); color: var(--muted); }
+.ex-read { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: 0; }
+.ex-lpips { font: 500 1rem/1.2 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink); }
+.ex-lpips.is-far { color: var(--warn); }
+.ex-status { font-size: 0.9rem; color: var(--ink-2); }
+.strip-scale { display: flex; justify-content: space-between; margin-top: 7px; font: 400 0.6875rem/1 var(--font-mono); color: var(--muted); }
+
+/* walkthrough */
+.walk { margin: 40px auto 0; border-radius: 18px; background: var(--bg); box-shadow: var(--shadow); border: 1px solid var(--line); padding: clamp(14px, 2.4vw, 28px); }
+.walk-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; }
+.walk-ex { display: flex; flex-wrap: wrap; gap: 8px; }
+.walk-ex button { display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px 4px 4px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); color: var(--ink-2); font: 500 0.8125rem/1 var(--font-mono); cursor: pointer; }
+.walk-ex button img { width: 30px; height: 30px; border-radius: 50%; object-fit: cover; }
+.walk-ex button[aria-checked="true"] { border-color: var(--ours); color: var(--ink); background: var(--ours-tint); }
+.walk-ctrl { display: flex; gap: 8px; }
+.walk-ctrl .btn { min-height: 36px; padding: 0 14px; font-size: 0.875rem; }
+.tl { margin-top: 26px; }
+.tl-head { position: relative; height: 22px; font: 500 0.75rem/1 var(--font-mono); color: var(--ink); }
+.tl-head span { position: absolute; bottom: 6px; transform: translateX(-50%); white-space: nowrap; padding: 3px 6px; border-radius: 4px; background: var(--ink); color: var(--bg); }
+.tl-head span::after { content: ""; position: absolute; left: 50%; bottom: -4px; margin-left: -4px; border: 4px solid transparent; border-bottom: 0; border-top-color: var(--ink); }
+.tl-cells { display: flex; gap: 2px; height: 22px; }
+.tl-cells i { flex: 1 1 0; min-width: 0; border-radius: 2px; background: var(--line); opacity: 0.5; cursor: pointer; transition: background-color 0.12s; }
+.tl-cells i.full, .tl-cells i.refresh { background: var(--full); opacity: 1; }
+.tl-cells i.skip { background: var(--cached); opacity: 1; }
+.tl-dots { position: relative; height: 12px; }
+.tl-dots b { position: absolute; top: 3px; width: 7px; height: 7px; margin-left: -3.5px; border-radius: 50%; background: var(--ours); }
+.tl-brackets { position: relative; height: 30px; font: 400 0.75rem/1 var(--font-mono); color: var(--muted); }
+.tl-brackets div { position: absolute; top: 0; height: 8px; border: 1.5px solid currentColor; border-top: 0; border-radius: 0 0 3px 3px; }
+.tl-brackets div span { position: absolute; top: 13px; white-space: nowrap; }
+.tl-brackets .br-warm { left: 0; color: var(--full); }
+.tl-brackets .br-warm span { left: 0; }
+.tl-brackets .br-cut { right: 0; width: 10%; color: var(--muted); }
+.tl-brackets .br-cut span { right: 0; }
+.nowbar { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 14px 22px; align-items: center; margin-top: 4px; }
+.nowtext { min-width: 0; }
+.stage { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: 16px; }
+@media (max-width: 860px) { .stage, .nowbar { grid-template-columns: 1fr; } }
+.panel { margin: 0; min-width: 0; padding: 16px 18px 18px; border-radius: 14px; border: 1px solid var(--line); background: var(--bg); transition: box-shadow 0.25s, border-color 0.25s; }
+.panel.is-active { border-color: var(--full); box-shadow: 0 0 0 1px var(--full); }
+.p-corr.is-active { border-color: var(--ours); box-shadow: 0 0 0 1px var(--ours); }
+.panel h4 { margin: 0 0 12px; font: 500 0.72rem/1.3 var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.panel figcaption { margin-top: 10px; font-size: 0.8rem; line-height: 1.5; color: var(--muted); }
+.net { display: flex; align-items: center; gap: 6px; padding: 22px 10px 14px; border-radius: 12px; background: var(--surface); }
+.net .io { font: italic 1.15rem/1 var(--font-math); color: var(--ink); padding: 0 2px; }
+.net .arr { flex: 1 1 10px; min-width: 8px; height: 1.5px; background: var(--muted); position: relative; }
+.net .arr::after { content: ""; position: absolute; right: -1px; top: -3.5px; border: 4px solid transparent; border-right: 0; border-left: 6px solid var(--muted); }
+.net .blk { position: relative; flex: none; display: grid; place-items: center; text-align: center; padding: 10px 12px; border-radius: 9px; border: 1.5px solid; font: 600 0.9rem/1.15 var(--font-display); transition: opacity 0.2s, filter 0.2s; }
+.net .blk small { display: block; margin-top: 3px; font: 400 0.68rem/1 var(--font-mono); color: var(--muted); }
+.net .pp { background: var(--pp-fill); border-color: var(--pp-line); color: var(--ink); }
+.net .loop { background: var(--full-tint); border-color: var(--full); color: var(--ink); padding: 12px 16px; }
+.net .loop .cyc { position: absolute; top: -15px; left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 999px; background: var(--bg); border: 1px solid var(--full); font: 500 0.7rem/1.2 var(--font-mono); color: var(--ink); white-space: nowrap; }
+.net.is-idle .blk { opacity: 0.32; filter: grayscale(0.6); }
+.net .loop.pulse { animation: pulse 0.11s ease-out; }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(47, 112, 255, 0.55); } 100% { box-shadow: 0 0 0 9px rgba(47, 112, 255, 0); } }
+.net-delta { margin: -4px 0 8px; font-size: 0.85rem; color: var(--muted); }
+.net-delta .m { font-family: var(--font-math); font-size: 1.02rem; color: var(--ink); }
+.badge { display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px; border-radius: 999px; font: 500 0.8rem/1.2 var(--font-mono); background: var(--full-tint); color: var(--ink); }
+.badge.skip { background: var(--ours-tint); }
+.badge .sw { width: 10px; height: 10px; }
+.status { margin: 8px 0 0; min-height: 3.2em; font-size: 0.92rem; line-height: 1.55; color: var(--ink-2); }
+.status b { color: var(--ink); font-weight: 600; }
+.stage svg { display: block; width: 100%; height: auto; overflow: visible; }
+.ch-grid { stroke: var(--line); stroke-width: 1; }
+.ch-axis { fill: var(--muted); font: 400 10.5px var(--font-mono); }
+.ch-ref { fill: var(--full-tint); }
+.ch-thr { stroke: var(--ink-2); stroke-width: 1.2; stroke-dasharray: 4 3; }
+.ch-thr-t { fill: var(--ink-2); font: 500 10.5px var(--font-mono); }
+.ch-line { fill: none; stroke: var(--full); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.ch-pt { fill: var(--full); stroke: var(--bg); stroke-width: 2; }
+.ch-end { fill: var(--ours); stroke: var(--bg); stroke-width: 2.5; }
+.ch-end-t { fill: var(--ink); font: 600 11px var(--font-body); }
+.ch-note { fill: var(--muted); font: 400 10px var(--font-body); }
+.c-axis { stroke: var(--line); stroke-width: 1.2; }
+.c-tick { stroke: var(--line); stroke-width: 1; }
+.c-lbl { fill: var(--muted); font: 400 10.5px var(--font-mono); }
+.c-v { fill: var(--ink-2); font: italic 13px var(--font-math); }
+.c-vb { stroke: var(--full); stroke-width: 3; stroke-linecap: round; }
+.c-stair { fill: none; stroke: var(--ink); stroke-width: 1.5; stroke-linejoin: round; }
+.hatch-line { stroke: var(--ours); stroke-width: 1.6; }
+.c-hatch { fill: url(#corr-hatch); stroke: var(--ours); stroke-width: 1; }
+.c-hatch.is-off { stroke: var(--muted); opacity: 0.45; }
+.c-vs { stroke: var(--ink); stroke-width: 3; stroke-linecap: round; }
+.c-add { fill: var(--ours-ink); font: 600 12px var(--font-body); }
+.c-note { fill: var(--muted); font: 400 10.5px var(--font-body); }
+.c-lead { stroke: var(--muted); stroke-width: 1; fill: none; }
+.c-anim { opacity: 0; transition: opacity 0.35s ease; }
+.is-done .c-anim { opacity: 1; }
+.is-done .c-anim.d2 { transition-delay: 0.4s; }
+.is-done .c-anim.d3 { transition-delay: 0.85s; }
+.is-preview { opacity: 0.4; }
+.corr-eq { margin: 8px 0 0; min-height: 3.2em; font-size: 0.88rem; line-height: 1.6; color: var(--ink-2); text-align: center; }
+.corr-eq .m { font-family: var(--font-math); font-size: 1.02rem; color: var(--ink); white-space: nowrap; }
+.walk-note { margin: 18px 0 0; font-size: 0.8125rem; color: var(--muted); text-align: center; }
+
+/* method */
+.comps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(4, auto); column-gap: 28px; margin-top: 44px; }
+.comp { display: grid; grid-row: span 4; grid-template-rows: subgrid; row-gap: 12px; min-width: 0; padding: 24px; border-radius: 16px; border: 1px solid var(--line); background: var(--bg); }
+.comp.a { border-top: 3px solid var(--full); }
+.comp.b { border-top: 3px solid var(--ours); }
+@media (max-width: 860px) { .comps { grid-template-columns: 1fr; grid-template-rows: none; row-gap: 20px; } .comp { grid-row: auto; grid-template-rows: none; } }
+.comp .tag { font: 500 0.72rem/1.2 var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); display: block; margin-bottom: 6px; }
+.comp p { margin: 0; font-size: 0.98rem; color: var(--ink-2); }
+.comp .note { font-size: 0.9rem; color: var(--muted); }
+.eq { align-self: center; padding: 14px 16px; border-radius: 10px; background: var(--surface); font-family: var(--font-math); font-size: 1.12rem; line-height: 1.9; color: var(--ink); overflow-x: auto; text-align: center; }
+.eq .row { white-space: nowrap; }
+.eq .sp { display: inline-block; width: 1.4em; }
+.eq i { font-style: italic; }
+.frac { display: inline-flex; flex-direction: column; vertical-align: middle; text-align: center; line-height: 1.25; margin: 0 0.12em; }
+.frac > span:first-child { border-bottom: 1px solid currentColor; padding: 0 0.2em 1px; }
+.frac > span:last-child { padding: 1px 0.2em 0; }
+.paper-figs { margin-top: 44px; }
+.paper-figs > h3 { text-align: center; font-size: 1.05rem; margin-bottom: 18px; }
+.sheet { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: clamp(10px, 2vw, 22px); }
+.sheet img { display: block; width: 100%; height: auto; }
+.scroll-x { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.scroll-x .sheet { min-width: 680px; }
+.figrow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin-top: 18px; }
+.figrow figure { margin: 0; min-width: 0; }
+.figrow figcaption { margin-top: 10px; font-size: 0.8125rem; line-height: 1.5; color: var(--muted); }
+@media (max-width: 860px) { .figrow { grid-template-columns: 1fr; max-width: 520px; margin-inline: auto; } }
+
+/* results: bars */
+.charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 48px; margin: 40px auto 0; max-width: 1040px; }
+@media (max-width: 800px) { .charts { grid-template-columns: 1fr; } }
+.bars { margin: 0; position: relative; min-width: 0; padding: 22px 22px 14px; border-radius: 16px; background: var(--surface); }
+.bars-title { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.bars-title b { font: 650 1.05rem/1.2 var(--font-display); }
+.bars-title span { font-size: 0.8125rem; color: var(--muted); }
+.bars-row { display: grid; grid-template-columns: 9.4rem minmax(0, 1fr); align-items: center; min-height: 38px; border-radius: 4px; }
+.bars-row:hover .bars-bar, .bars-row:focus-visible .bars-bar { filter: brightness(1.06) saturate(1.1); }
+.bars-label { font-size: 0.875rem; line-height: 1.2; color: var(--ink); padding-right: 10px; }
+.bars-label small { display: block; font: 400 0.72rem/1.3 var(--font-mono); color: var(--muted); }
+.bars-row.is-ours .bars-label { font-weight: 600; }
+.bars-track { position: relative; height: 38px; margin-right: 3.4rem;
+  background:
+    linear-gradient(var(--line), var(--line)) 0 0 / 1px 100% no-repeat,
+    linear-gradient(var(--line), var(--line)) 33.333% 0 / 1px 100% no-repeat,
+    linear-gradient(var(--line), var(--line)) 66.667% 0 / 1px 100% no-repeat,
+    linear-gradient(var(--line), var(--line)) 100% 0 / 1px 100% no-repeat; }
+.bars-bar { position: absolute; left: 0; top: 50%; height: 18px; margin-top: -9px; background: var(--other); border-radius: 0 4px 4px 0; }
+.bars-row.is-ours .bars-bar { background: var(--ours); }
+.bars-val { position: absolute; top: 50%; transform: translateY(-50%); padding-left: 7px; font: 500 0.8125rem/1 var(--font-mono); color: var(--ink-2); white-space: nowrap; }
+.bars-row.is-ours .bars-val { color: var(--ink); }
+.bars-axis { display: grid; grid-template-columns: 9.4rem minmax(0, 1fr); }
+.bars-axis div { position: relative; height: 22px; margin-right: 3.4rem; font: 400 0.72rem/1 var(--font-mono); color: var(--muted); }
+.bars-axis div span { position: absolute; top: 7px; transform: translateX(-50%); }
+.bars-axis div span:first-child { transform: none; }
+.tip { position: absolute; z-index: 5; min-width: 210px; max-width: 290px; padding: 10px 12px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); box-shadow: var(--shadow); font-size: 0.8125rem; line-height: 1.45; color: var(--ink-2); pointer-events: none; }
+.tip strong { display: block; font: 600 1.05rem/1.2 var(--font-mono); color: var(--ink); }
+.tip .k { display: inline-block; width: 12px; height: 2px; margin-right: 6px; vertical-align: middle; border-radius: 1px; }
+
+/* results: table */
+.table-scroll { overflow-x: auto; margin-top: 26px; border: 1px solid var(--line); border-radius: 14px; -webkit-overflow-scrolling: touch; }
+table { border-collapse: collapse; width: 100%; min-width: 1060px; font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
+th, td { padding: 8px 9px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line); }
+.c0 { text-align: left; position: sticky; left: 0; background: var(--bg); z-index: 1; }
+thead th { font-weight: 600; color: var(--ink); background: var(--bg); vertical-align: bottom; }
+thead tr:first-child th { font-weight: 500; color: var(--muted); font-size: 0.75rem; text-align: center; border-bottom: 0; padding-bottom: 2px; }
+thead tr:first-child th.grp { border-bottom: 1px solid var(--line); }
+thead tr:first-child th.c0 { text-align: left; color: var(--ink); font-weight: 600; font-size: 0.8125rem; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+td { font-family: var(--font-mono); color: var(--ink-2); }
+td.c0 { font-family: var(--font-body); color: var(--ink); }
+td.best { color: var(--ink); font-weight: 600; }
+tr.tier td { background: var(--surface); font-family: var(--font-body); font-style: italic; color: var(--ink-2); text-align: left; }
+tr.ours td { background: var(--ours-tint); }
+tbody tr:last-child td { border-bottom: 0; }
+.dir { font-weight: 400; color: var(--muted); }
+
+/* comparison rows */
+.g-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px 18px; margin-top: 30px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; gap: 3px; background: var(--bg); }
+.seg button { border: 0; border-radius: 999px; padding: 7px 16px; background: transparent; color: var(--ink-2); font: 500 0.875rem/1 var(--font-mono); cursor: pointer; }
+.seg button[aria-checked="true"] { background: var(--ink); color: var(--bg); }
+.rows-scroll { overflow-x: auto; margin-top: 22px; -webkit-overflow-scrolling: touch; padding-bottom: 4px; }
+.rows { min-width: 900px; }
+.rows-head, .g-imgs { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+.rows-head { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 3; padding: 10px 0; background: var(--bg); border-bottom: 1px solid var(--line); }
+.rows-head span { text-align: center; font: 600 0.875rem/1.2 var(--font-display); color: var(--ink); }
+.rows-head span small { display: block; margin-top: 2px; font: 400 0.72rem/1.2 var(--font-mono); color: var(--muted); }
+.rows-head span.ours { color: var(--ours-ink); }
+.g-row { padding: 16px 0 6px; border-bottom: 1px solid var(--line); }
+.g-prompt { margin: 0 0 10px; font-size: 0.875rem; line-height: 1.45; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.g-prompt .mono { font-size: 0.72rem; color: var(--muted); margin-right: 8px; letter-spacing: 0.02em; }
+.g-note { margin: -4px 0 10px; padding-left: 10px; border-left: 2px solid var(--ours); font-size: 0.85rem; line-height: 1.45; color: var(--ink); }
+.g-cell { margin: 0; min-width: 0; }
+.g-img { position: relative; display: block; width: 100%; aspect-ratio: 1; padding: 0; border: 0; border-radius: 8px; overflow: hidden; background: var(--surface); cursor: zoom-in; }
+.g-img img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; transition: transform 0.25s; }
+.g-img:hover img { transform: scale(1.03); }
+.g-cell.is-ours .g-img { box-shadow: 0 0 0 2.5px var(--ours); }
+.more { display: flex; justify-content: center; margin-top: 22px; }
+
+/* lightbox */
+dialog.lb { width: min(96vw, 820px); max-height: 94vh; padding: 0; border: 0; border-radius: 18px; background: var(--bg); color: var(--ink); box-shadow: 0 24px 80px rgba(0, 0, 0, 0.35); }
+dialog.lb::backdrop { background: rgba(10, 14, 20, 0.62); }
+.lb-in { padding: 18px; }
+.lb-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.lb-top b { font: 600 1rem/1.3 var(--font-display); }
+.lb-top .mono { font-size: 0.8rem; color: var(--muted); margin-left: 8px; }
+.lb .cmp { width: min(100%, 76vh); margin: 0 auto; }
+.lb-methods { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 14px; }
+.lb-prompt { margin: 12px 0 0; font-size: 0.85rem; line-height: 1.5; color: var(--muted); text-align: center; }
+
+/* bibtex + footer */
+.bib { position: relative; margin: 26px auto 0; max-width: 860px; }
+.bib pre { margin: 0; padding: 20px 22px; padding-right: 104px; overflow-x: auto; border-radius: 14px; background: var(--surface); font: 400 0.8125rem/1.7 var(--font-mono); color: var(--ink); }
+.bib .btn { position: absolute; top: 12px; right: 12px; min-height: 34px; padding: 0 14px; font-size: 0.8125rem; }
+footer { margin-top: clamp(64px, 8vw, 104px); padding-block: 28px 44px; border-top: 1px solid var(--line); font-size: 0.8125rem; color: var(--muted); text-align: center; }
+
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; scroll-behavior: auto !important; } }
+</style>
+<meta property="og:title" content="Let the Loop Decide: Training-Free Loop-Guided Caching for Looped Diffusion Transformers">
+<meta property="og:description" content="LoopCache: a training-free cache for looped diffusion transformers that lets each image's loop update decide when caching starts.">
+<meta property="og:type" content="website">
+</head>
+<body>
+<header class="hero">
+  <div class="wrap">
+    <h1>
+      <span class="t-main">Let the <em>Loop</em> Decide</span>
+      <span class="t-sub">Training-Free Loop-Guided Caching for Looped Diffusion Transformers</span>
+    </h1>
+    <p class="authors">
+      <span>Shangye Song<sup>1</sup></span>
+      <span>Yun Sing Koh<sup>1</sup></span>
+      <span>Xinyu Zhang<sup>2,*</sup></span>
+    </p>
+    <p class="affils"><span><sup>1</sup>University of Auckland</span><span><sup>2</sup>Monash University</span><span><sup>*</sup>Corresponding author</span></p>
+    <nav class="links" aria-label="Paper links">
+      <a class="btn" data-link="arxiv" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg>arXiv</a>
+      <a class="btn" data-link="pdf" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>PDF</a>
+      <a class="btn" data-link="code" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg>Code</a>
+      <a class="btn is-ghost" href="#bibtex"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4h12v17l-6-4-6 4z"/></svg>BibTeX</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <section id="teaser" aria-label="Examples" style="padding-top: 0">
+    <div class="wrap-wide">
+      <div class="teaser" id="teaser-cards"></div>
+      <div class="legend" aria-hidden="true"><span><i class="sw full"></i>full steps of the warm-up</span><span><i class="sw skip"></i>cached phase</span></div>
+      <p class="caption">Drag across an image to compare the full model (left) with LoopCache at 3.52× (right); both start from the same noise. Under each image: the warm-up LoopCache chose for it within the 100 sampling steps, and how many steps it computed in full.</p>
+    </div>
+    <div class="wrap">
+      <p class="tldr"><strong>LoopCache</strong> speeds up sampling of a looped diffusion transformer without training. Each image keeps computing full steps until its own loop update settles; the steps after that reuse the velocity, with a correction at every refresh. At 3.5× and 4.8× measured speed-ups, its images stay closer to the full model's than those of existing caching methods.</p>
+      <dl class="stats">
+        <div><dt>Speed-up</dt><dd>3.52×<span class="sep">/</span>4.84×</dd><p>Measured latency on one H200 at the two settings. No training, no extra forward passes.</p></div>
+        <div><dt>LPIPS to the full model</dt><dd>0.052<span class="sep">/</span>0.094</dd><p>26% and 16% lower than the next best caching method at the same speed.</p></div>
+        <div><dt>Average score kept</dt><dd>99.4%<span class="sep">/</span>99.0%</dd><p>Mean of eight benchmark scores, relative to the full model's 69.71.</p></div>
+      </dl>
+    </div>
+  </section>
+
+  <section id="abstract">
+    <div class="wrap-text">
+      <div class="head"><h2>Abstract</h2></div>
+      <p class="abstract">Larger diffusion transformers (DiTs) generate higher-quality images at the cost of many more parameters. Looped DiTs avoid this by running a shared group of blocks several times per sampling step. However, their sampling remains slow, since every step runs the full network, including several passes of the shared blocks. Training-free caching methods typically reuse cached results after a warm-up of full steps fixed for all prompts, but on Looped-DiT, we find that different images need different numbers of warm-up steps, so a fixed warm-up wastes full steps on some images and is insufficient for others. We thus propose <strong>LoopCache</strong>, a training-free caching method that lets the loop decide when caching starts. Its adaptive warm-up monitors the <em>loop update</em>, i.e. the total change made by the loop passes, and ends once this update settles. Compared with the output change monitored by existing methods, the loop update better separates images that need a long warm-up from those that need a short one. After the warm-up, a drift-corrected velocity cache reuses the velocity on the skipped steps, which is more accurate than the commonly reused residual, and at each refresh applies a correction that adds back the displacement these steps missed. Neither component requires extra forward passes. At 3.5× and 4.8× speed-ups, LoopCache generates images closer to the full model's than existing caching methods and keeps over 99% of the original average score.</p>
+    </div>
+  </section>
+
+  <section id="warmup" class="band-tint">
+    <div class="wrap">
+      <div class="head">
+        <span class="eyebrow">Motivation</span>
+        <h2>One warm-up length does not fit every image</h2>
+        <p class="intro">A step-level cache computes the first steps in full, the warm-up, and reuses cached results afterwards. We call the shortest warm-up after which more full steps barely bring the result closer to the full model an image's <em>commitment step</em>. Over 1,122 benchmark images in nine prompt sets, it spans the whole tested range of 6 to 20 steps. Move the slider to start caching earlier or later.</p>
+      </div>
+      <div class="ex-control">
+        <label for="w-range">Warm-up length: <output id="w-out" for="w-range">12</output> full steps</label>
+        <input id="w-range" type="range" min="6" max="20" step="1" value="12">
+        <div class="ex-ticks" id="w-ticks" aria-hidden="true"></div>
+        <div class="ex-presets" id="w-presets"></div>
+      </div>
+      <div class="ex-panels" id="ex-panels"></div>
+      <p class="caption">Images: our cached phase (τ = 0.02) started after a fixed warm-up of <i>w</i> full steps, from the same noise as the full model. LPIPS to the full model's image; orange marks values above 0.1. The black tick on each step bar marks the image's commitment step.</p>
+    </div>
+  </section>
+
+  <section id="method">
+    <div class="wrap">
+      <div class="head">
+        <span class="eyebrow">Method</span>
+        <h2>How LoopCache samples an image</h2>
+        <p class="intro">Looped-DiT runs a group of 5 blocks with shared weights 4 times in every forward pass. LoopCache computes full steps until the image's <em>loop update</em> settles, then skips most steps by reusing the velocity, and corrects the drift at each refresh. Pick an image and watch its 100 steps.</p>
+      </div>
+
+      <div class="walk" id="walk">
+        <div class="walk-top">
+          <div class="walk-ex" id="walk-ex" role="radiogroup" aria-label="Image"></div>
+          <div class="walk-ctrl">
+            <button class="btn" type="button" id="walk-play">Pause</button>
+            <button class="btn is-ghost" type="button" id="walk-replay">Replay</button>
+          </div>
+        </div>
+        <div class="tl" aria-label="The 100 sampling steps; select a step to jump to it">
+          <div class="tl-head"><span id="tl-now">step 1</span></div>
+          <div class="tl-cells" id="tl-cells"></div>
+          <div class="tl-dots" id="tl-dots" aria-hidden="true"></div>
+          <div class="tl-brackets" aria-hidden="true">
+            <div class="br-warm" id="br-warm"><span id="br-warm-t">warm-up</span></div>
+            <div class="br-cut"><span>last 10%: no correction</span></div>
+          </div>
+        </div>
+        <div class="nowbar">
+          <div class="net" id="net">
+            <span class="io">x<sub>t</sub></span><span class="arr"></span>
+            <span class="blk pp">Pre<small>6 blocks</small></span><span class="arr"></span>
+            <span class="blk loop" id="net-loop"><span class="cyc"><span aria-hidden="true">↻</span><span id="net-pass">× 4 passes</span></span>Shared loop<small>5 blocks</small></span><span class="arr"></span>
+            <span class="blk pp">Post<small>6 blocks</small></span><span class="arr"></span>
+            <span class="io">x̂<sub>t</sub></span>
+          </div>
+          <div class="nowtext">
+            <span class="badge" id="walk-badge"><i class="sw full"></i><span id="walk-badge-t">full step</span></span>
+            <p class="status" id="walk-status"></p>
+          </div>
+        </div>
+        <div class="stage">
+          <figure class="panel p-chart" id="p-chart">
+            <h4>Warm-up: has the loop update settled?</h4>
+            <p class="net-delta">loop update <span class="m"><i>Δ</i><sub><i>t</i></sub> = <i>h<sub>N</sub></i> − <i>h</i><sub>0</sub></span>, the total change of the 4 loop passes</p>
+            <svg id="walk-chart" viewBox="0 0 360 230" role="img" aria-label="Change of the loop update per step, relative to steps 2 to 5"></svg>
+            <figcaption>r<sub>t</sub>: change of the loop update at each full step, divided by the image's mean change over steps 2–5. The warm-up ends at the first step from 6 on below κτ.</figcaption>
+          </figure>
+          <figure class="panel p-corr" id="p-corr">
+            <h4>Cached phase: what the correction adds</h4>
+            <svg id="walk-corr" viewBox="0 0 420 216" role="img" aria-label="One velocity component over a skip run: the reused velocity, the fresh velocity at the refresh, and the missed displacement delta"></svg>
+            <p class="corr-eq" id="corr-eq"></p>
+            <figcaption>One velocity component over the current skip run, values for illustration. Skipped steps keep using <i>v<sub>b</sub></i>. Had the velocity changed linearly to the fresh <i>v<sub>s</sub></i>, each skipped step would have moved further by the hatched part; together these make δ, and the refresh adds γδ.</figcaption>
+          </figure>
+        </div>
+        <p class="sr" aria-live="polite" id="walk-live"></p>
+        <p class="walk-note">The loop-update curve, the warm-up length and the number of full steps are this image's own (3.5× setting). Refreshes in the cached phase are drawn evenly spaced, and the velocity values in the correction panel are for illustration.</p>
+      </div>
+
+      <div class="comps">
+        <article class="comp a">
+          <div><span class="tag">Warm-up</span><h3>Loop-guided adaptive warm-up</h3></div>
+          <p>The loop passes all refine the same prediction, so the loop update shows how much the network still revises the image. It keeps changing while the layout forms and settles once the image has committed. LoopCache divides its change by the image's own early change:</p>
+          <div class="eq" role="math" aria-label="r t equals d t over the mean of d 2 to d 5; d t equals the norm of delta t minus delta t minus 1 over the norm of delta t">
+            <div class="row"><i>r<sub>t</sub></i> = <span class="frac"><span><i>d<sub>t</sub></i></span><span>mean(<i>d</i><sub>2</sub>, …, <i>d</i><sub>5</sub>)</span></span>,<span class="sp"></span><i>d<sub>t</sub></i> = <span class="frac"><span>‖Δ<sub><i>t</i></sub> − Δ<sub><i>t</i>−1</sub>‖<sub>2</sub></span><span>‖Δ<sub><i>t</i></sub>‖<sub>2</sub></span></span></div>
+          </div>
+          <p class="note">The warm-up ends at the first step from 6 to 20 with <i>r<sub>t</sub></i> &lt; κτ (κ = 12), at step 20 at the latest. Every full step already computes the loop update, so the signal costs nothing.</p>
+        </article>
+        <article class="comp b">
+          <div><span class="tag">Cached phase</span><h3>Drift-corrected velocity cache</h3></div>
+          <p>A skipped step reuses the velocity <i>v<sub>b</sub></i> of the last full step <i>b</i>, which is exact while the predicted clean image stays fixed; residual reuse instead overshoots by about <i>j</i>% after <i>j</i> skipped steps. At the next refresh <i>s</i> = <i>b</i> + <i>L</i>, LoopCache adds back the displacement the skipped steps missed:</p>
+          <div class="eq" role="math" aria-label="x s plus 1 equals x s plus d t v s plus gamma delta; delta equals d t times L minus 1 over 2 times v s minus v b">
+            <div class="row"><i>x</i><sub><i>s</i>+1</sub> = <i>x<sub>s</sub></i> + d<i>t</i> <i>v<sub>s</sub></i> + γδ,<span class="sp"></span>δ = d<i>t</i> <span class="frac"><span><i>L</i> − 1</span><span>2</span></span>(<i>v<sub>s</sub></i> − <i>v<sub>b</sub></i>)</div>
+          </div>
+          <p class="note">γ = 0.7, without an extra forward pass. The correction is off in the last 10% of steps, where it would add fine-grained noise.</p>
+        </article>
+      </div>
+
+      <div class="paper-figs">
+        <h3>Figures from the paper</h3>
+        <figure style="margin: 0">
+          <div class="scroll-x"><div class="sheet"><img src="assets/fig/overview.svg" width="1277" height="385" alt="Overview: full steps run until the loop update settles at step w; afterwards skipped steps reuse the cached velocity, refreshes add a drift correction, and the correction is off in the last 10% of steps." loading="lazy"></div></div>
+          <figcaption class="caption">Overview. Full steps (blue) run until step <i>w</i>, where the loop update has settled; skipped steps (purple) then reuse the cached velocity, EasyCache's rule decides when to refresh, and the correction is off in the last 10% of steps.</figcaption>
+        </figure>
+        <div class="figrow">
+          <figure>
+            <div class="sheet"><img src="assets/fig/signal.svg" width="238" height="144" alt="AUC over sampling steps 6 to 20: the loop update is above the output change at every step." loading="lazy"></div>
+            <figcaption>How well each signal tells images that commit late (step 14 or later) from those that commit early (by step 7), as AUC (50%: chance; bands: 95% CI).</figcaption>
+          </figure>
+          <figure>
+            <div class="sheet"><img src="assets/fig/drift.svg" width="238" height="144" alt="Drift from the full model after 1 to 8 skipped steps: residual reuse drifts most, velocity reuse less, velocity reuse with correction least." loading="lazy"></div>
+            <figcaption>Drift from the full model over one skip run (median, γ = 0.7). The correction lowers the drift of velocity reuse by 21–38%.</figcaption>
+          </figure>
+          <figure>
+            <div class="sheet"><img src="assets/fig/correction.svg" width="238" height="144" alt="One velocity component: the reused velocity v_b misses the hatched displacement delta that a linear change to v_s would have made; the refresh adds gamma delta." loading="lazy"></div>
+            <figcaption>The correction for one velocity component: reusing <i>v<sub>b</sub></i> misses the hatched displacement δ; the refresh adds γδ.</figcaption>
+          </figure>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="results">
+    <div class="wrap">
+      <div class="head">
+        <span class="eyebrow">Results</span>
+        <h2>Closest to the full model at both speeds</h2>
+        <p class="intro">Looped-DiT B/16 (512×512 images, 100 Euler steps, guidance scale 6) on the prompts of nine text-to-image benchmarks, 28,260 images in all. Every method starts from the same noise as the full model and runs at about the same measured speed-up. LPIPS, SSIM and PSNR compare each image with the full model's; they measure deviation, not quality.</p>
+      </div>
+      <div class="charts" id="charts"></div>
+      <p class="caption">Mean LPIPS to the full model's image over all 28,260 images; shorter is closer. Hover or focus a bar for its other numbers.</p>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Main results table"><table id="main-table"></table></div>
+      <p class="caption">Speed: the full model's latency divided by the method's (seconds per image on one H200). &gt;0.3: share of images with LPIPS above 0.3, which we count as a different picture. TIIF inst: TIIF-Bench's non-text prompts; TIIF text: OCR recall on its text prompts; Avg.: mean of the eight benchmark scores; IR: ImageReward; HPS: HPSv2.1. Bold: best of each speed tier.</p>
+    </div>
+  </section>
+
+  <section id="examples">
+    <div class="wrap">
+      <div class="head">
+        <span class="eyebrow">Comparison</span>
+        <h2>Same noise, six results</h2>
+        <p class="intro">Each row starts every method from the same noise as the full model. Choose a speed; click an image to compare it with the full model's at full size.</p>
+      </div>
+      <div class="g-bar">
+        <div class="seg" id="g-tier" role="radiogroup" aria-label="Speed-up">
+          <button type="button" role="radio" aria-checked="true" data-tier="3.5">≈3.5×</button>
+          <button type="button" role="radio" aria-checked="false" data-tier="4.8">≈4.8×</button>
+        </div>
+      </div>
+    </div>
+    <div class="wrap-wide">
+      <div class="rows-scroll">
+        <div class="rows" id="g-rows"></div>
+      </div>
+      <div class="more"><button class="btn is-ghost" type="button" id="g-more">Show all rows</button></div>
+    </div>
+  </section>
+
+  <section id="bibtex">
+    <div class="wrap">
+      <div class="head"><span class="eyebrow">Citation</span><h2>BibTeX</h2></div>
+      <div class="bib">
+        <pre><code id="bib-code">@article{song2026loopcache,
+  title   = {Let the Loop Decide: Training-Free Loop-Guided Caching for Looped Diffusion Transformers},
+  author  = {Song, Shangye and Koh, Yun Sing and Zhang, Xinyu},
+  journal = {arXiv preprint arXiv:XXXX.XXXXX},
+  year    = {2026}
+}</code></pre>
+        <button class="btn" type="button" id="copy-bib">Copy</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<dialog class="lb" id="lb" aria-label="Compare with the full model">
+  <div class="lb-in">
+    <div class="lb-top"><div><b id="lb-title"></b><span class="mono" id="lb-sub"></span></div><button class="btn is-ghost" type="button" id="lb-close">Close</button></div>
+    <div id="lb-cmp"></div>
+    <div class="lb-methods" id="lb-methods"></div>
+    <p class="lb-prompt" id="lb-prompt"></p>
+  </div>
+</dialog>
+
+<footer>
+  <div class="wrap">Let the Loop Decide · Shangye Song, Yun Sing Koh, Xinyu Zhang · 2026</div>
+</footer>
+
+<script>
+"use strict";
+const DATA = {"teaser":[{"id":"drawbench_db015_0","bench":"DrawBench","prompt":"A red car and a white sheep.","warmup":7,"full_steps":22,"r":[1.748,1.1769,0.7049,0.3702,0.2845,0.2216,0.1728,0.1713,0.1597,0.1552,0.1662,0.1249,0.1057,0.1041,0.1001,0.1697,0.0917,0.1418,0.0737],"lpips":0.014},{"id":"spatial_geneval_000726_0","bench":"SpatialGenEval","prompt":"In the bottom-left corner of a park, a man does push-ups on the grass. His white dog sits nearby, watching. In the background, a tall flagpole is twice the height of a nearby sapling, its flag fluttering in the wind. The man's arm partially obscures a water bottle lying on the grass next to him.","warmup":10,"full_steps":30,"r":[1.3388,1.1417,0.9116,0.6079,0.5413,0.5084,0.3071,0.366,0.2197,0.2646,0.3101,0.1646,0.1539,0.1114,0.118,0.1048,0.1267,0.121,0.1047],"lpips":0.02},{"id":"drawbench_db193_0","bench":"DrawBench","prompt":"New York Skyline with 'Hello World' written with fireworks on the sky.","warmup":13,"full_steps":32,"r":[1.5136,1.1268,0.7793,0.5803,0.4077,0.3099,0.3131,0.3127,0.2908,0.3091,0.2541,0.2338,0.2437,0.22,0.2266,0.2482,0.2111,0.2068,0.2093],"lpips":0.035},{"id":"dpg_drawtext26_1","bench":"DPG-Bench","prompt":"A digitally rendered image of a whimsical toothpaste tube figurine that boasts a candy pastel color palette. The figurine is set against a soft, neutral background, enhancing its playful charm. On the body of the toothpaste tube, bold letters spell out the reminder 'brush your teeth,' inviting a sense of dental care responsibility. The tube cap is carefully designed to exhibit a realistic, shiny texture, creating a striking contrast with the matte finish of the tube itself.","warmup":17,"full_steps":28,"r":[1.7257,0.9992,0.6635,0.6116,0.6828,0.9229,0.5987,0.5915,0.6492,0.4503,0.5382,0.5296,0.4061,0.3493,0.287,0.2342,0.2148,0.2047,0.1885],"lpips":0.015},{"id":"tiif_text-0201_0","bench":"TIIF-Bench","prompt":"A picture of a fierce wolf baring its sharp teeth against a dark background, with the text on it: \"Strength\", \"Courage\", \"Fearless\", \"Power\", \"Instinct\", \"Wild\", \"Hunter\", \"Mystery\".","warmup":20,"full_steps":36,"r":[1.6379,0.9678,0.7712,0.6231,0.489,0.4997,0.4555,0.5569,0.8613,0.4378,0.4459,0.4042,0.4863,0.3082,0.2836,0.3315,0.4163,0.2606,0.2333],"lpips":0.023}],"gallery":[{"id":"tiif_text-0039_0","bench":"TIIF-Bench","prompt":"An image of a group of people collectively raising a flag, with the text on it: \"Status\", \"Quo\", \"IN\", \"THE\", \"ARMY\", \"NOW\".","lpips":{"3.5":{"EasyCache":0.078,"FORA":0.118,"TaylorSeer":0.147,"MixCache":0.096,"Ours":0.067},"4.8":{"EasyCache":0.093,"FORA":0.133,"TaylorSeer":0.236,"MixCache":0.215,"Ours":0.067}}},{"id":"spatial_geneval_000195_0","bench":"SpatialGenEval","prompt":"A photographer lies on the ground in the bottom-left corner, aiming a large telephoto lens towards the right. His subject is a rare desert bighorn sheep, standing on a rocky outcrop on the right, facing the photographer. The sheep is very close to the outcrop's edge. The outcrop is 3 times taller than the sheep. A low yucca plant partially obscures the photographer's camera bag. The camera shutter clicks, causing the sheep's ear to twitch.","lpips":{"3.5":{"EasyCache":0.214,"FORA":0.228,"TaylorSeer":0.349,"MixCache":0.234,"Ours":0.036},"4.8":{"EasyCache":0.268,"FORA":0.275,"TaylorSeer":0.48,"MixCache":0.369,"Ours":0.202}}},{"id":"tiif_texture+3d-0028_0","bench":"TIIF-Bench","prompt":"The fluffy dough is behind the plastic cup.","lpips":{"3.5":{"EasyCache":0.132,"FORA":0.292,"TaylorSeer":0.362,"MixCache":0.153,"Ours":0.036},"4.8":{"EasyCache":0.316,"FORA":0.334,"TaylorSeer":0.565,"MixCache":0.46,"Ours":0.116}}},{"id":"spatial_geneval_000707_0","bench":"SpatialGenEval","prompt":"An elderly couple sits on a green bench in the park's center. The man, on the left, faces the woman on the right. In front of them are four red roses and two yellow tulips planted in a row. The woman's large straw hat partially hides her face. Nearby, a squirrel buries a nut, creating a small pile of dirt.","lpips":{"3.5":{"EasyCache":0.194,"FORA":0.187,"TaylorSeer":0.256,"MixCache":0.207,"Ours":0.055},"4.8":{"EasyCache":0.223,"FORA":0.27,"TaylorSeer":0.483,"MixCache":0.302,"Ours":0.096}}},{"id":"dpg_270_1","bench":"DPG-Bench","prompt":"A deserted park scene illuminated by a soft moonlight where an orange frisbee lies on the grass, slightly tilted to one side. Nearby, a wooden cello and its bow rest in solitude against a weathered park bench, their elegant forms casting long shadows on the pavement. The surrounding trees sway gently in the breeze, indifferent to the forgotten items left in the wake of an earlier emergency rehearsal.","lpips":{"3.5":{"EasyCache":0.262,"FORA":0.158,"TaylorSeer":0.258,"MixCache":0.423,"Ours":0.082},"4.8":{"EasyCache":0.275,"FORA":0.249,"TaylorSeer":0.433,"MixCache":0.488,"Ours":0.261}}},{"id":"corebench_C-MA-039_3","bench":"T2I-CoReBench","prompt":"A single, old totem pole made from a single, continuous piece of dark brown wood with visible cracks and a rough surface texture. It is standing upright in a forest clearing. The pole is composed of five stacked, intricately carved animal heads. From top to bottom, the animals are an eagle, a bear, a wolf, a frog, and a beaver. The eagle at the top has its wings spread. The entire pole is painted with red, blue, and black colors, but some of the paint is chipped and peeling. All of the animals have bright white shell pieces inlaid as eyes. Some green moss is growing on the base of the pole. The totem pole is not made of stone, it is not brand new, it is not brightly colored all over because of the chipping, not all parts of the wood are painted, and it is not leaning or fallen.","lpips":{"3.5":{"EasyCache":0.272,"FORA":0.186,"TaylorSeer":0.357,"MixCache":0.24,"Ours":0.041},"4.8":{"EasyCache":0.275,"FORA":0.217,"TaylorSeer":0.525,"MixCache":0.643,"Ours":0.075}}},{"id":"t2icomp_texture-018_2","bench":"T2I-CompBench","prompt":"a wooden spoon and a fabric rug","lpips":{"3.5":{"EasyCache":0.345,"FORA":0.142,"TaylorSeer":0.417,"MixCache":0.229,"Ours":0.074},"4.8":{"EasyCache":0.168,"FORA":0.356,"TaylorSeer":0.317,"MixCache":0.238,"Ours":0.275}}},{"id":"dpg_partiprompts221_2","bench":"DPG-Bench","prompt":"a large commercial airplane with a white and blue fuselage soaring towards a towering cumulus cloud that resembles a monstrous face. The cloud's formation gives the impression of gaping jaws and hollow eyes, casting a whimsical shadow over the landscape below. The airplane's wings reflect the sunlight, creating a stark contrast against the darkening sky around the cloud formation.","lpips":{"3.5":{"EasyCache":0.15,"FORA":0.211,"TaylorSeer":0.307,"MixCache":0.212,"Ours":0.05},"4.8":{"EasyCache":0.227,"FORA":0.299,"TaylorSeer":0.445,"MixCache":0.683,"Ours":0.077}}},{"id":"corebench_R-RR-022_0","bench":"T2I-CoReBench","prompt":"Observations: A children's playground shows the end of a busy day. A tetherball is wrapped tightly and high up around its pole. Empty juice boxes and snack wrappers litter a picnic table. The mulch or sand directly under the swings has been kicked into hollows. The sand in the sandbox is messy, with various toys partially buried. The main entrance gate to the playground is propped open.\n\nGenerative Task: Generate an image of this playground in its pristine and non-operational state before anyone has arrived. All objects mentioned in Observations must be reconstructed in the scene, except those that are meant to have disappeared in the reconstructed moment.","lpips":{"3.5":{"EasyCache":0.186,"FORA":0.256,"TaylorSeer":0.368,"MixCache":0.163,"Ours":0.052},"4.8":{"EasyCache":0.269,"FORA":0.309,"TaylorSeer":0.493,"MixCache":0.347,"Ours":0.096}}},{"id":"dpg_partiprompts312_0","bench":"DPG-Bench","prompt":"a vibrant apple tree with a multitude of shiny red apples nestled among lush green leaves. the tree's branches are spread wide, with the sunlight filtering through the foliage and casting dappled shadows on the ground below. some apples hang low enough to be within arm's reach, while others are perched higher up, peeking out from the leafy canopy.","lpips":{"3.5":{"EasyCache":0.094,"FORA":0.28,"TaylorSeer":0.265,"MixCache":0.485,"Ours":0.031},"4.8":{"EasyCache":0.277,"FORA":0.31,"TaylorSeer":0.275,"MixCache":0.594,"Ours":0.037}}},{"id":"corebench_R-RR-050_2","bench":"T2I-CoReBench","prompt":"Observations:\nAt a birthday party, the floor is littered with candy and small toys. The colorful, shredded remains of a paper-mache donkey hang from a tree branch. A blindfolded child is holding a wooden stick and looking confused.\n\nGenerative Task:\nGenerate a cinematic image freezing the precise moment the pinata first splits open. All objects mentioned in Observations must be reconstructed in the scene, except those that are meant to have disappeared in the reconstructed moment.","lpips":{"3.5":{"EasyCache":0.202,"FORA":0.231,"TaylorSeer":0.19,"MixCache":0.221,"Ours":0.051},"4.8":{"EasyCache":0.218,"FORA":0.245,"TaylorSeer":0.498,"MixCache":0.596,"Ours":0.077}}},{"id":"hpsv2_photo_00564_0","bench":"HPSv2","prompt":"a couple of motorcycles are off the side of the street","lpips":{"3.5":{"EasyCache":0.185,"FORA":0.182,"TaylorSeer":0.314,"MixCache":0.186,"Ours":0.046},"4.8":{"EasyCache":0.184,"FORA":0.285,"TaylorSeer":0.412,"MixCache":0.351,"Ours":0.063}}},{"id":"corebench_R-BR-090_2","bench":"T2I-CoReBench","prompt":"Generate a single, photorealistic kitchen counter scene captured after all actions finish. Initial state: A manual citrus juicer sits centered over a clear measuring cup. On a small plate to the left lie two orange halves, cut-face up; the half on the left is designated for juicing. A clean, neatly folded dish towel lies to the right. A standard glass salt shaker with a screw-on metal lid stands upright at the back. Actions: Press and twist the left orange half vigorously on the reamer, then place the squeezed orange half back to its original position, causing a few strands of pulp to drop onto the plate's surface. Unscrew the lid from the salt shaker and place the lid on the counter beside the shaker's base. After getting some juice on the hand, pick up the dish towel to wipe the hand clean. Finally, while placing the now-used towel back, accidentally knock over the base of the salt shaker.","lpips":{"3.5":{"EasyCache":0.132,"FORA":0.136,"TaylorSeer":0.375,"MixCache":0.207,"Ours":0.055},"4.8":{"EasyCache":0.379,"FORA":0.419,"TaylorSeer":0.475,"MixCache":0.45,"Ours":0.112}}},{"id":"dpg_partiprompts96_3","bench":"DPG-Bench","prompt":"A large Saint Bernard dog with a reddish-brown and white coat stands on its hind legs, its front paws reaching up into the air. Seated on the dog's broad shoulders is a young girl with curly hair, wearing a pink dress and a wide smile. The scene takes place in a spacious backyard, where a wooden fence can be seen in the background, partially covered by climbing ivy.","lpips":{"3.5":{"EasyCache":0.157,"FORA":0.236,"TaylorSeer":0.167,"MixCache":0.259,"Ours":0.042},"4.8":{"EasyCache":0.244,"FORA":0.317,"TaylorSeer":0.44,"MixCache":0.654,"Ours":0.104}}}],"warmup":[{"id":"t2icomp_color-047_0","label":"Simple prompt","bench":"T2I-CompBench","prompt":"a red horse and a brown orange","lpips":[0.011,0.011,0.01,0.011,0.009,0.008,0.008,0.01,0.008,0.01,0.008,0.007,0.007,0.01,0.009],"commit":6},{"id":"hpsv2_anime_00068_0","label":"Complex prompt","bench":"HPSv2","prompt":"A digital painting of an anthropomorphic corgi lifting weights in a dim gym with intricate details and a dynamic pose.","lpips":[0.3,0.346,0.289,0.336,0.307,0.306,0.345,0.299,0.093,0.069,0.08,0.057,0.073,0.071,0.077],"commit":14}]};
+// Fill in once they exist; an empty link shows as "soon".
+const LINKS = { arxiv: "", pdf: "", code: "" };
+
+const METHODS = ["EasyCache", "FORA", "TaylorSeer", "MixCache", "Ours"];
+const NAME = { EasyCache: "EasyCache", FORA: "FORA", TaylorSeer: "TaylorSeer", MixCache: "MixCache", Ours: "LoopCache (ours)" };
+// Table 1 of the paper: speed, latency (s), LPIPS, SSIM, PSNR, >0.3 (%), GenEval, DPG, T2I-Comp, TIIF inst, TIIF text,
+// SpatialGE, PRISM, CoReBench, Avg., IR, HPS
+const FULL = [1.00, 5.53, null, null, null, null, 86.95, 86.93, 74.53, 79.00, 77.03, 44.00, 57.61, 51.63, 69.71, 1.168, 0.299];
+const T1 = {
+  "3.5": {
+    EasyCache:  [3.56, 1.55, 0.091, 0.912, 27.82, 0.2, 86.95, 86.14, 72.94, 78.86, 75.79, 43.28, 57.11, 50.97, 69.01, 1.138, 0.295],
+    FORA:       [3.47, 1.59, 0.070, 0.923, 27.60, 0.2, 86.76, 86.76, 74.39, 78.20, 74.61, 43.67, 56.93, 51.39, 69.09, 1.153, 0.299],
+    TaylorSeer: [3.46, 1.60, 0.087, 0.908, 26.75, 1.8, 86.97, 86.86, 74.44, 78.91, 73.62, 43.35, 58.06, 51.59, 69.23, 1.160, 0.298],
+    MixCache:   [3.47, 1.59, 0.130, 0.886, 24.45, 2.5, 86.30, 86.01, 73.73, 78.71, 74.11, 42.80, 57.00, 50.80, 68.68, 1.116, 0.293],
+    Ours:       [3.52, 1.57, 0.052, 0.950, 29.66, 0.1, 86.62, 86.84, 74.19, 79.03, 76.03, 42.85, 57.73, 51.25, 69.32, 1.159, 0.298],
+  },
+  "4.8": {
+    EasyCache:  [4.90, 1.13, 0.112, 0.889, 25.36, 0.7, 86.41, 86.45, 73.18, 77.89, 73.62, 42.72, 57.82, 51.18, 68.66, 1.134, 0.295],
+    FORA:       [4.77, 1.16, 0.114, 0.861, 24.17, 1.4, 87.13, 86.58, 74.31, 78.78, 71.82, 43.22, 57.19, 51.22, 68.78, 1.135, 0.298],
+    TaylorSeer: [4.74, 1.17, 0.201, 0.782, 20.29, 23.7, 85.46, 86.78, 74.15, 77.80, 59.11, 43.06, 56.39, 50.62, 66.67, 1.103, 0.295],
+    MixCache:   [4.80, 1.15, 0.282, 0.771, 19.97, 39.1, 84.10, 83.47, 71.94, 77.32, 60.27, 41.59, 51.63, 48.97, 64.91, 0.926, 0.275],
+    Ours:       [4.84, 1.14, 0.094, 0.904, 26.48, 0.5, 87.07, 86.48, 73.19, 78.33, 75.02, 43.11, 57.60, 51.34, 69.02, 1.146, 0.296],
+  },
+};
+const f = (d, suf = "") => v => v == null ? "–" : v.toFixed(d) + suf;
+const COLS = [
+  { label: "Speed", fmt: f(2, "×") }, { label: "Latency", fmt: f(2, " s") },
+  { label: "LPIPS", dir: -1, fmt: f(3), grp: 0 }, { label: "SSIM", dir: 1, fmt: f(3), grp: 0 },
+  { label: "PSNR", dir: 1, fmt: f(2), grp: 0 }, { label: ">0.3", dir: -1, fmt: f(1, "%"), grp: 0 },
+  { label: "GenEval", dir: 1, fmt: f(2), grp: 1 }, { label: "DPG", dir: 1, fmt: f(2), grp: 1 },
+  { label: "T2I-Comp", dir: 1, fmt: f(2), grp: 1 }, { label: "TIIF inst", dir: 1, fmt: f(2), grp: 1 },
+  { label: "TIIF text", dir: 1, fmt: f(2), grp: 1 }, { label: "SpatialGE", dir: 1, fmt: f(2), grp: 1 },
+  { label: "PRISM", dir: 1, fmt: f(2), grp: 1 }, { label: "CoReBench", dir: 1, fmt: f(2), grp: 1 },
+  { label: "Avg.", dir: 1, fmt: f(2), grp: 1 }, { label: "IR", dir: 1, fmt: f(3), grp: 2 }, { label: "HPS", dir: 1, fmt: f(3), grp: 2 },
+];
+const GROUPS = ["Fidelity to the full model", "Benchmark score ↑", "Preference ↑"];
+const TIER_NAME = { "3.5": "≈3.5×", "4.8": "≈4.8×" };
+// What to look for at about 3.5x (the paper's qualitative figure)
+const NOTES = {
+  "spatial_geneval_000195_0": "All other methods blur the layered rock face, and TaylorSeer also turns the grey trousers into jeans and the black bag into a green one.",
+  "dpg_270_1": "EasyCache and MixCache take the bow off the ground, and FORA stands it upright next to the cello.",
+  "tiif_text-0039_0": "EasyCache and FORA write “SSTATIS”, TaylorSeer “STATISS” and MixCache “SATATIIS” where the full model writes “SATATIS”, which LoopCache reproduces letter for letter.",
+};
+const FIRST_ROWS = 6;
+const REDUCED = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === false || v == null) continue;
+    if (k === "class") e.className = v;
+    else if (k === "style") e.style.cssText = v;
+    else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) e.append(k.nodeType ? k : document.createTextNode(String(k)));
+  return e;
+}
+function svg(tag, attrs, text) {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v);
+  if (text != null) e.textContent = text;
+  return e;
+}
+const short = (s, n) => s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s;
+const oneLine = s => s.replace(/\s+/g, " ").trim();
+const gImg = (id, file) => `assets/img/gallery/${id}/${file}.webp`;
+const tImg = (id, file) => `assets/img/teaser/${id}/${file}.webp`;
+
+/* links */
+for (const a of document.querySelectorAll("[data-link]")) {
+  const url = LINKS[a.dataset.link];
+  if (url) { a.href = url; a.target = "_blank"; a.rel = "noopener"; }
+  else { a.removeAttribute("href"); a.setAttribute("aria-disabled", "true"); a.append(h("span", { class: "soon" }, "soon")); }
+}
+
+/* compare slider */
+function compare(srcA, srcB, alt, tagA, tagB) {
+  const box = h("div", { class: "cmp", tabindex: "0", role: "slider", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": "50",
+    "aria-label": `Divider between ${tagA} (left) and ${tagB} (right)` });
+  const a = h("img", { class: "cmp-a", src: srcA, alt: `${tagA}: ${alt}`, width: "512", height: "512", draggable: "false" });
+  const b = h("img", { class: "cmp-b", src: srcB, alt: `${tagB}: ${alt}`, width: "512", height: "512", draggable: "false" });
+  const ta = h("span", { class: "cmp-tag l", "aria-hidden": "true" }, tagA), tb = h("span", { class: "cmp-tag r", "aria-hidden": "true" }, tagB);
+  box.append(a, b, h("span", { class: "cmp-bar", "aria-hidden": "true" }), ta, tb);
+  let pos = 50, drag = false;
+  const set = p => { pos = Math.max(0, Math.min(100, p)); box.style.setProperty("--pos", pos + "%"); box.setAttribute("aria-valuenow", String(Math.round(pos))); };
+  const at = e => { const r = box.getBoundingClientRect(); set((e.clientX - r.left) / r.width * 100); };
+  box.addEventListener("pointerdown", e => { drag = true; try { box.setPointerCapture(e.pointerId); } catch (_) {} at(e); });
+  box.addEventListener("pointermove", e => { if (drag || e.pointerType === "mouse") at(e); });
+  box.addEventListener("pointerup", () => { drag = false; });
+  box.addEventListener("pointercancel", () => { drag = false; });
+  box.addEventListener("keydown", e => {
+    const step = { ArrowLeft: -5, ArrowRight: 5, Home: -100, End: 100 }[e.key];
+    if (step != null) { set(pos + step); e.preventDefault(); }
+  });
+  box.update = (srcB2, tagB2) => { b.src = srcB2; b.alt = `${tagB2}: ${alt}`; tb.textContent = tagB2; };
+  return box;
+}
+
+function strip(w, c) {
+  const wrap = h("div", { class: "strip-wrap", role: "img", "aria-label": `${w} full steps of warm-up, then the cached phase, out of 100 sampling steps` + (c ? `; this image commits at step ${c}` : "") });
+  const s = h("div", { class: "strip" }, h("i", { class: "s-full" }), h("i", { class: "s-cached" }));
+  s.style.setProperty("--w", w);
+  wrap.append(s);
+  if (c) { const m = h("i", { class: "s-mark" }); m.style.left = `${c}%`; wrap.append(m); }
+  return wrap;
+}
+
+/* teaser */
+(function teaser() {
+  const box = document.getElementById("teaser-cards");
+  for (const e of DATA.teaser) {
+    box.append(h("figure", { class: "tcard" },
+      compare(tImg(e.id, "ref"), tImg(e.id, "ours"), e.prompt, "Full model", "LoopCache"),
+      h("div", { class: "meta" }, h("span", null, "warm-up ", h("b", null, `${e.warmup} steps`)), h("span", null, h("b", null, String(e.full_steps)), "/100 in full")),
+      strip(e.warmup),
+      h("figcaption", { title: e.prompt }, oneLine(e.prompt))));
+  }
+})();
+
+/* warm-up explorer */
+(function explorer() {
+  const W0 = 6, W1 = 20, SHARED = 12;
+  const range = document.getElementById("w-range"), out = document.getElementById("w-out");
+  const ticks = document.getElementById("w-ticks"), presets = document.getElementById("w-presets");
+  const host = document.getElementById("ex-panels");
+  const panels = [];
+  const src = (x, w) => `assets/img/warmup/${x.id}/w${String(w).padStart(2, "0")}.webp`;
+  for (let w = W0; w <= W1; w++) {
+    const t = h("span", null, String(w));
+    t.style.left = `calc(8px + (100% - 16px) * ${(w - W0) / (W1 - W0)})`;
+    ticks.append(t);
+  }
+  const chips = [[SHARED, `${SHARED}: one length for all images`]].concat(DATA.warmup.map(x => [x.commit, `${x.commit}: where the ${x.label.toLowerCase()} commits`]));
+  for (const [w, label] of chips) {
+    const b = h("button", { class: "chip", type: "button", "aria-pressed": "false", "data-w": String(w) }, label);
+    b.addEventListener("click", () => { range.value = w; update(); });
+    presets.append(b);
+  }
+  for (const x of DATA.warmup) {
+    const outImg = h("img", { src: src(x, SHARED), alt: "", width: "512", height: "512" });
+    const capOut = h("figcaption");
+    const lp = h("span", { class: "ex-lpips" }), st = h("span", { class: "ex-status" });
+    const bar = h("div");
+    host.append(h("figure", { class: "ex-panel" },
+      h("div", { class: "ex-head" }, h("h3", null, x.label), h("p", { title: x.prompt }, `${x.bench}: “${oneLine(x.prompt)}”`)),
+      h("div", { class: "ex-imgs" },
+        h("figure", null, h("img", { src: `assets/img/warmup/${x.id}/ref.webp`, alt: `Full model: ${x.prompt}`, width: "512", height: "512" }), h("figcaption", null, "full model")),
+        h("figure", null, outImg, capOut)),
+      h("p", { class: "ex-read" }, lp, st),
+      h("div", null, bar, h("div", { class: "strip-scale", "aria-hidden": "true" }, h("span", null, "step 1"), h("span", null, "100")))));
+    panels.push({ x, outImg, capOut, lp, st, bar });
+  }
+  function update() {
+    const w = +range.value;
+    out.value = String(w);
+    for (const t of ticks.children) t.classList.toggle("on", +t.textContent === w);
+    for (const b of presets.children) b.setAttribute("aria-pressed", String(+b.dataset.w === w));
+    for (const p of panels) {
+      const v = p.x.lpips[w - W0], c = p.x.commit;
+      p.outImg.src = src(p.x, w);
+      p.outImg.alt = `Cached after a ${w}-step warm-up: ${p.x.prompt}`;
+      p.capOut.textContent = `cached after w = ${w}`;
+      p.lp.textContent = `LPIPS ${v.toFixed(3)}`;
+      p.lp.classList.toggle("is-far", v > 0.1);
+      p.st.textContent = w < c ? `Too short: this image commits at step ${c}.`
+        : w === c ? `Just enough: this image commits at step ${c}.`
+        : `Enough, but ${w - c} full step${w - c > 1 ? "s" : ""} more than this image needs.`;
+      p.bar.replaceChildren(strip(w, c));
+    }
+  }
+  range.addEventListener("input", update);
+  update();
+  const warm = () => { for (const x of DATA.warmup) for (let w = W0; w <= W1; w++) { const i = new Image(); i.src = src(x, w); } };
+  if ("requestIdleCallback" in window) requestIdleCallback(warm, { timeout: 3000 }); else setTimeout(warm, 1500);
+})();
+
+/* walkthrough: one image's 100 steps */
+(function walkthrough() {
+  const S = 100, CUT = 90, KT = 0.24, WMIN = 6;
+  const $ = id => document.getElementById(id);
+  const cellsBox = $("tl-cells"), dots = $("tl-dots"), now = $("tl-now"), brWarm = $("br-warm"), brWarmT = $("br-warm-t");
+  const net = $("net"), loop = $("net-loop"), pass = $("net-pass"), badge = $("walk-badge"), badgeT = $("walk-badge-t");
+  const status = $("walk-status"), live = $("walk-live"), chart = $("walk-chart"), corr = $("walk-corr"), corrEq = $("corr-eq");
+  const pChart = $("p-chart"), pCorr = $("p-corr");
+  const playBtn = $("walk-play"), replayBtn = $("walk-replay"), exBox = $("walk-ex");
+  const later = window.requestAnimationFrame && !REDUCED ? fn => requestAnimationFrame(() => requestAnimationFrame(fn)) : fn => fn();
+  const cells = [];
+  for (let s = 1; s <= S; s++) {
+    const c = h("i", { title: `step ${s}` });
+    c.addEventListener("click", () => { pause(); show(s); });
+    cells.push(c);
+  }
+  cellsBox.append(...cells);
+
+  let ex = DATA.teaser[0], kinds = [], runs = [], t = 0, timer = null, playing = false, pulses = [], nCorr = 0;
+  function schedule(e) {
+    const k = new Array(S + 1).fill("skip"), R = e.full_steps - e.warmup;
+    for (let i = 1; i <= e.warmup; i++) k[i] = "full";
+    for (let j = 1; j <= R; j++) k[Math.min(S, e.warmup + Math.round(j * (S - e.warmup) / R))] = "refresh";
+    return k;
+  }
+  function buildRuns() {
+    const F = [ex.warmup];
+    for (let s = ex.warmup + 1; s <= S; s++) if (kinds[s] === "refresh") F.push(s);
+    runs = F.slice(0, -1).map((b, i) => ({ b, s: F[i + 1] }));
+  }
+  const rAt = i => ex.r[i - 2];  // r_2 .. r_20
+  const runOf = s => runs.find(r => r.b < s && s <= r.s);
+
+  // r_t over steps 2..20 (this image's own values)
+  const CW = 360, CH = 230, L = 34, R = 12, T = 18, B = 30, YMAX = 1.8;
+  const x = s => L + (s - 2) / 18 * (CW - L - R), y = v => T + (1 - Math.min(v, YMAX) / YMAX) * (CH - T - B);
+  let line, pts = [], endDot, endText, endText2;
+  function drawChart() {
+    chart.replaceChildren();
+    chart.append(svg("rect", { class: "ch-ref", x: x(2), y: T, width: x(5) - x(2), height: CH - T - B, rx: 3 }));
+    chart.append(svg("text", { class: "ch-note", x: (x(2) + x(5)) / 2, y: T + 12, "text-anchor": "middle" }, "steps 2–5"));
+    for (const v of [0, 0.5, 1, 1.5]) {
+      chart.append(svg("line", { class: "ch-grid", x1: L, x2: CW - R, y1: y(v), y2: y(v) }));
+      chart.append(svg("text", { class: "ch-axis", x: L - 6, y: y(v) + 3.5, "text-anchor": "end" }, v === 0 ? "0" : v.toFixed(1)));
+    }
+    for (const s of [2, 6, 10, 14, 18, 20]) chart.append(svg("text", { class: "ch-axis", x: x(s), y: CH - B + 16, "text-anchor": "middle" }, String(s)));
+    chart.append(svg("text", { class: "ch-axis", x: CW - R, y: CH - 2, "text-anchor": "end" }, "step"));
+    chart.append(svg("line", { class: "ch-grid", x1: x(WMIN), x2: x(WMIN), y1: T, y2: CH - B, "stroke-dasharray": "2 3" }));
+    chart.append(svg("line", { class: "ch-thr", x1: L, x2: CW - R, y1: y(KT), y2: y(KT) }));
+    chart.append(svg("text", { class: "ch-thr-t", x: CW - R, y: y(KT) - 6, "text-anchor": "end" }, "κτ = 0.24"));
+    line = svg("polyline", { class: "ch-line", points: "" });
+    chart.append(line);
+    pts = [];
+    for (let s = 2; s <= 20; s++) { const p = svg("circle", { class: "ch-pt", cx: x(s), cy: y(rAt(s)), r: 3.6 }); p.style.display = "none"; pts.push(p); chart.append(p); }
+    endDot = svg("circle", { class: "ch-end", cx: x(ex.warmup), cy: y(rAt(ex.warmup)), r: 6 });
+    const tx = Math.min(x(ex.warmup), CW - R - 4), anchor = ex.warmup >= 15 ? "end" : "start", dx = ex.warmup >= 15 ? -10 : 10;
+    endText = svg("text", { class: "ch-end-t", x: tx + dx, y: y(rAt(ex.warmup)) - 30, "text-anchor": anchor }, `settled at step ${ex.warmup}`);
+    endText2 = svg("text", { class: "ch-note", x: tx + dx, y: y(rAt(ex.warmup)) - 17, "text-anchor": anchor }, "warm-up ends, caching starts");
+    chart.append(endDot, endText, endText2);
+  }
+
+  // what the correction adds: one velocity component over a skip run (illustrative values, the run's real length)
+  const X0 = 52, X1 = 300, Y0 = 26, Y1 = 170;
+  function level(b) { const a = Math.sin(b * 12.9898 + 4.1) * 43758.5453, u = a - Math.floor(a); return { vb: 0.22 + 0.16 * u, vs: 0.68 + 0.16 * (1 - u) }; }
+  function vText(px, py, sub, cls, anchor) {
+    const tx = svg("text", { class: cls, x: px, y: py, "text-anchor": anchor || "start" }, "v");
+    tx.append(svg("tspan", { "baseline-shift": "sub", "font-size": "72%" }, sub));
+    return tx;
+  }
+  function drawCorr(run, upto, done, preview) {
+    const { b, s } = run, Lr = s - b, { vb, vs } = level(b), off = s > CUT;
+    const xs = j => X0 + j / Lr * (X1 - X0), yv = v => Y1 - v * (Y1 - Y0);
+    corr.replaceChildren();
+    corr.classList.remove("is-done");
+    corr.classList.toggle("is-preview", !!preview);
+    const pat = svg("pattern", { id: "corr-hatch", patternUnits: "userSpaceOnUse", width: "6", height: "6", patternTransform: "rotate(45)" });
+    pat.append(svg("line", { class: "hatch-line", x1: "0", y1: "0", x2: "0", y2: "6" }));
+    const defs = svg("defs");
+    defs.append(pat);
+    corr.append(defs);
+    corr.append(svg("line", { class: "c-axis", x1: X0, x2: X0, y1: Y0 - 10, y2: Y1 }), svg("line", { class: "c-axis", x1: X0, x2: X1 + 84, y1: Y1, y2: Y1 }));
+    for (let j = 0; j <= Lr; j++) corr.append(svg("line", { class: "c-tick", x1: xs(j), x2: xs(j), y1: Y1, y2: Y1 + 5 }));
+    corr.append(svg("text", { class: "c-lbl", x: xs(0), y: Y1 + 19, "text-anchor": "middle" }, `b = ${b}`));
+    if (Lr > 1) corr.append(svg("text", { class: "c-lbl", x: (xs(1) + xs(Lr)) / 2, y: Y1 + 19, "text-anchor": "middle" }, `${Lr - 1} skipped`));
+    corr.append(svg("text", { class: "c-lbl", x: xs(Lr), y: Y1 + 19, "text-anchor": "middle" }, `s = ${s}`));
+    corr.append(vText(X0 - 8, yv(vb) + 4, "b", "c-v", "end"));
+    const p = Math.max(0, Math.min(Lr, upto));
+    if (p > 0) corr.append(svg("line", { class: "c-vb", x1: xs(0), x2: xs(p), y1: yv(vb), y2: yv(vb) }));
+    else corr.append(svg("circle", { class: "ch-pt", cx: xs(0), cy: yv(vb), r: 4 }));
+    if (!done) {
+      if (p > 0) corr.append(svg("text", { class: "c-note", x: xs(p) + 8, y: yv(vb) + 4 }, "reused"));
+      corrEq.innerHTML = p === 0
+        ? `Step ${b} computes the velocity <span class="m"><i>v<sub>b</sub></i></span> in full.`
+        : `Step${p > 1 ? "s" : ""} ${b + 1}${p > 1 ? `–${b + p}` : ""} skip the network and keep moving with <span class="m"><i>v<sub>b</sub></i></span>.`;
+      return;
+    }
+    const g1 = svg("g", { class: "c-anim" }), g2 = svg("g", { class: "c-anim d2" }), g3 = svg("g", { class: "c-anim d3" });
+    g1.append(svg("line", { class: "c-vs", x1: xs(Lr), x2: xs(Lr) + 40, y1: yv(vs), y2: yv(vs) }), vText(xs(Lr) + 46, yv(vs) + 4, "s", "c-v"));
+    g1.append(svg("text", { class: "c-note", x: xs(Lr) + 46, y: yv(vs) - 12 }, "fresh"));
+    let d = `M ${xs(0)} ${yv(vb)}`;
+    for (let j = 0; j < Lr; j++) { const vj = vb + j / Lr * (vs - vb); d += ` L ${xs(j)} ${yv(vj)} L ${xs(j + 1)} ${yv(vj)}`; }
+    d += ` L ${xs(Lr)} ${yv(vs)}`;
+    for (let j = 1; j < Lr; j++) {
+      const vj = vb + j / Lr * (vs - vb);
+      g2.append(svg("rect", { class: "c-hatch" + (off ? " is-off" : ""), x: xs(j), y: yv(vj), width: xs(j + 1) - xs(j), height: yv(vb) - yv(vj) }));
+    }
+    g2.append(svg("path", { class: "c-stair", d }));
+    if (Lr > 1) {
+      const jm = Math.max(1, Math.floor(Lr / 2)), vm = vb + jm / Lr * (vs - vb);
+      const hx = (xs(jm) + xs(jm + 1)) / 2, hy = (yv(vb) + yv(vm)) / 2;
+      g3.append(svg("path", { class: "c-lead", d: `M ${hx} ${hy} L ${hx - 18} ${Y0 + 4}` }),
+        svg("text", { class: "c-note", x: hx - 21, y: Y0, "text-anchor": "end" }, "missed displacement δ"));
+    }
+    g3.append(svg("text", { class: off ? "c-note" : "c-add", x: xs(Lr) + 46, y: yv(vs) + 24 }, off ? "γ = 0 here" : "+ γδ"));
+    corr.append(g2, g1, g3);
+    later(() => corr.classList.add("is-done"));
+    const half = ((Lr - 1) / 2).toString();
+    corrEq.innerHTML = off
+      ? `Step ${s} is in the last 10% of steps: the refresh moves by <span class="m">d<i>t</i> <i>v<sub>s</sub></i></span> only.`
+      : `L = ${Lr}: <span class="m">δ = d<i>t</i> · ${half} · (<i>v<sub>s</sub></i> − <i>v<sub>b</sub></i>)</span>; the refresh moves by <span class="m">d<i>t</i> <i>v<sub>s</sub></i> + 0.7 δ</span>.`;
+  }
+
+  function setExample(e) {
+    ex = e; kinds = schedule(e); buildRuns(); nCorr = 0;
+    for (const b of exBox.children) b.setAttribute("aria-checked", String(b.dataset.id === e.id));
+    drawChart();
+  }
+
+  function show(step) {
+    t = step;
+    const k = t === 0 ? null : kinds[t];
+    cells.forEach((c, i) => { const s = i + 1; c.className = s <= t ? kinds[s] : ""; });
+    now.textContent = t === 0 ? "noise" : `step ${t}`;
+    now.style.left = `${Math.max(3.5, Math.min(96.5, Math.max(t, 1) - 0.5))}%`;
+    dots.replaceChildren(...kinds.map((kk, s) => {
+      if (kk !== "refresh" || s > t || s > CUT) return null;
+      const d = h("b"); d.style.left = `${s - 0.5}%`; return d;
+    }).filter(Boolean));
+    brWarm.style.width = `${Math.min(t, ex.warmup)}%`;
+    brWarmT.textContent = t >= ex.warmup ? `warm-up: ${ex.warmup} steps` : "warm-up…";
+    // r_t chart
+    const upto = Math.min(t, ex.warmup);
+    line.setAttribute("points", pts.slice(0, Math.max(0, upto - 1)).map(p => `${p.getAttribute("cx")},${p.getAttribute("cy")}`).join(" "));
+    pts.forEach((p, i) => { p.style.display = i + 2 <= upto ? "" : "none"; });
+    for (const el of [endDot, endText, endText2]) el.style.display = t >= ex.warmup ? "" : "none";
+    // correction panel
+    pChart.classList.toggle("is-active", t >= 1 && t <= ex.warmup);
+    pCorr.classList.toggle("is-active", t > ex.warmup && t < S);
+    if (runs.length) {
+      if (t <= ex.warmup) {
+        drawCorr(runs[0], runs[0].s - runs[0].b, true, true);
+        corrEq.innerHTML = `The cached phase starts after the warm-up, at step ${ex.warmup + 1}.`;
+      } else if (t === S) {
+        const last = runs.filter(r => r.s <= CUT).pop() || runs[runs.length - 1];
+        drawCorr(last, last.s - last.b, true, false);
+      } else {
+        const run = runOf(t);
+        drawCorr(run, t - run.b, t === run.s, false);
+      }
+    }
+    // this step
+    net.classList.toggle("is-idle", k === "skip");
+    badge.classList.toggle("skip", k === "skip");
+    badge.firstChild.className = k === "skip" ? "sw skip" : "sw full";
+    if (k === null) {
+      badgeT.textContent = "ready";
+      status.innerHTML = "Sampling starts from noise and runs 100 steps.";
+      return;
+    }
+    badgeT.textContent = k === "full" ? "full step" : k === "skip" ? "skipped: reuse v_b" : t > CUT ? "refresh, no correction" : "refresh + correction γδ";
+    let msg;
+    if (k === "full") {
+      if (t === 1) msg = "<b>Step 1</b>, full step. There is no earlier loop update to compare with yet.";
+      else if (t <= 5) msg = `<b>Step ${t}</b>, full step. r<sub>${t}</sub> = ${rAt(t).toFixed(2)}; steps 2–5 set this image's reference change.`;
+      else if (t < ex.warmup) msg = `<b>Step ${t}</b>, full step. r<sub>${t}</sub> = ${rAt(t).toFixed(2)} ≥ κτ: the loop update is still changing, so keep computing.`;
+      else msg = rAt(t) < KT ? `<b>Step ${t}</b>: r<sub>${t}</sub> = ${rAt(t).toFixed(2)} &lt; κτ. The loop update has settled, so the warm-up ends and caching starts.`
+        : `<b>Step ${t}</b>: the warm-up ends at the latest step, 20.`;
+    } else if (k === "skip") {
+      const run = runOf(t);
+      msg = `<b>Step ${t}</b>, skipped: no forward pass; the step moves with the velocity <i>v<sub>b</sub></i> cached at step ${run ? run.b : ex.warmup}.`;
+    } else {
+      const run = runOf(t), Lr = run ? run.s - run.b : 1;
+      msg = t > CUT ? `<b>Step ${t}</b>, refresh: a full step computes a fresh velocity. In the last 10% of steps nothing is added.`
+        : `<b>Step ${t}</b>, refresh after ${Lr - 1} skipped step${Lr - 1 === 1 ? "" : "s"}: a full step computes the fresh velocity <i>v<sub>s</sub></i>, and the update adds back γδ, what those steps missed.`;
+    }
+    if (t === S) msg += ` <b>Done:</b> ${ex.full_steps} of 100 steps computed in full.`;
+    status.innerHTML = msg;
+  }
+
+  function pulse() {
+    pulses.forEach(clearTimeout); pulses = [];
+    if (REDUCED) { pass.textContent = "× 4 passes"; return; }
+    for (let i = 0; i < 4; i++) pulses.push(setTimeout(() => {
+      pass.textContent = `pass ${i + 1} / 4`;
+      loop.classList.remove("pulse"); void loop.offsetWidth; loop.classList.add("pulse");
+    }, i * 110));
+    pulses.push(setTimeout(() => { pass.textContent = "× 4 passes"; }, 480));
+  }
+  function step() {
+    if (t >= S) { pause(); return; }
+    show(t + 1);
+    const k = kinds[t];
+    if (k !== "skip") pulse();
+    if (t === ex.warmup) live.textContent = `Warm-up ends at step ${t}; caching starts.`;
+    if (t === S) live.textContent = `Done: ${ex.full_steps} of 100 steps computed in full.`;
+    let dur = 60;
+    if (k === "full") dur = t === ex.warmup ? 1500 : 480;
+    else if (k === "refresh") { if (t <= CUT) nCorr++; dur = t > CUT ? 650 : nCorr <= 2 ? 2600 : 1000; }
+    timer = setTimeout(step, dur);
+  }
+  function play() {
+    if (playing) return;
+    playing = true; playBtn.textContent = "Pause";
+    if (t >= S || t === 0) { nCorr = 0; show(0); }
+    timer = setTimeout(step, 300);
+  }
+  function pause() { playing = false; clearTimeout(timer); playBtn.textContent = "Play"; }
+  playBtn.addEventListener("click", () => playing ? pause() : play());
+  replayBtn.addEventListener("click", () => { pause(); show(0); play(); });
+
+  for (const e of DATA.teaser) {
+    const b = h("button", { type: "button", role: "radio", "aria-checked": "false", "data-id": e.id, "aria-label": `${oneLine(short(e.prompt, 60))}, warm-up ${e.warmup} steps` },
+      h("img", { src: tImg(e.id, "ref"), alt: "", width: "512", height: "512" }), `w = ${e.warmup}`);
+    b.addEventListener("click", () => { pause(); setExample(e); show(0); play(); });
+    exBox.append(b);
+  }
+  radioKeys(exBox, b => { const e = DATA.teaser.find(q => q.id === b.dataset.id); pause(); setExample(e); show(0); play(); });
+
+  setExample(DATA.teaser[1]);
+  show(S);  // at rest: the finished run
+  if (!REDUCED && "IntersectionObserver" in window) {
+    const io = new IntersectionObserver(es => {
+      if (es.some(q => q.isIntersecting)) { io.disconnect(); show(0); play(); }
+    }, { threshold: 0.35 });
+    io.observe($("walk"));
+  }
+})();
+
+/* bar charts */
+(function charts() {
+  const host = document.getElementById("charts");
+  const MAX = 0.3;
+  for (const tier of ["3.5", "4.8"]) {
+    const fig = h("figure", { class: "bars" });
+    fig.append(h("figcaption", { class: "bars-title" }, h("b", null, `${TIER_NAME[tier]} speed-up`), h("span", null, "LPIPS ↓")));
+    const tip = h("div", { class: "tip", role: "status", hidden: true });
+    for (const m of METHODS) {
+      const r = T1[tier][m];
+      const bar = h("span", { class: "bars-bar" });
+      bar.style.width = `${r[2] / MAX * 100}%`;
+      const val = h("span", { class: "bars-val" }, r[2].toFixed(3));
+      val.style.left = `${r[2] / MAX * 100}%`;
+      const row = h("div", { class: "bars-row" + (m === "Ours" ? " is-ours" : ""), tabindex: "0",
+        "aria-label": `${NAME[m]} at ${r[0].toFixed(2)}×: LPIPS ${r[2].toFixed(3)}, SSIM ${r[3].toFixed(3)}, PSNR ${r[4].toFixed(2)} dB, ${r[5].toFixed(1)}% different pictures` },
+        h("span", { class: "bars-label" }, NAME[m], h("small", null, `${r[0].toFixed(2)}× · ${r[1].toFixed(2)} s`)),
+        h("span", { class: "bars-track" }, bar, val));
+      const showTip = () => {
+        tip.replaceChildren(
+          h("strong", null, r[2].toFixed(3)),
+          h("div", null, h("span", { class: "k", style: `background: var(${m === "Ours" ? "--ours" : "--other"})` }), `LPIPS · ${NAME[m]} at ${r[0].toFixed(2)}×`),
+          h("div", null, `SSIM ${r[3].toFixed(3)} · PSNR ${r[4].toFixed(2)} dB`),
+          h("div", null, `${r[5].toFixed(1)}% of images became a different picture`));
+        tip.hidden = false;
+        const fr = fig.getBoundingClientRect(), rr = row.getBoundingClientRect(), br = bar.getBoundingClientRect();
+        tip.style.left = `${Math.max(0, Math.min(fr.width - tip.offsetWidth, br.right - fr.left + 46))}px`;
+        tip.style.top = `${rr.bottom - fr.top + 4}px`;
+      };
+      row.addEventListener("pointerenter", showTip);
+      row.addEventListener("focus", showTip);
+      row.addEventListener("pointerleave", () => { tip.hidden = true; });
+      row.addEventListener("blur", () => { tip.hidden = true; });
+      fig.append(row);
+    }
+    fig.append(h("div", { class: "bars-axis", "aria-hidden": "true" }, h("span"), h("div", null,
+      ...[0, 0.1, 0.2, 0.3].map(v => { const s = h("span", null, v === 0 ? "0" : v.toFixed(1)); s.style.left = `${v / MAX * 100}%`; return s; }))), tip);
+    host.append(fig);
+  }
+})();
+
+/* table */
+(function table() {
+  const tb = document.getElementById("main-table");
+  const thead = h("thead");
+  const g = h("tr", null, h("th", { class: "c0", rowspan: "2", scope: "col" }, "Method"), h("th", { colspan: "2" }, ""));
+  for (const [i, name] of GROUPS.entries()) g.append(h("th", { class: "grp", colspan: String(COLS.filter(c => c.grp === i).length), scope: "colgroup" }, name));
+  const hr = h("tr");
+  for (const c of COLS) hr.append(h("th", { scope: "col" }, c.label, c.grp === 0 ? h("span", { class: "dir" }, c.dir < 0 ? " ↓" : " ↑") : null));
+  thead.append(g, hr);
+  const body = h("tbody");
+  const row = (name, vals, best, cls) => h("tr", { class: cls || null }, h("td", { class: "c0" }, name),
+    ...COLS.map((c, i) => h("td", { class: best && best[i] ? "best" : null }, c.fmt(vals[i]))));
+  body.append(row("Full model", FULL));
+  for (const tier of ["3.5", "4.8"]) {
+    body.append(h("tr", { class: "tier" }, h("td", { colspan: String(COLS.length + 1) }, `Speed-up ${TIER_NAME[tier]}`)));
+    const best = COLS.map((c, i) => {
+      if (!c.dir) return null;
+      const vs = METHODS.map(m => T1[tier][m][i]);
+      return c.dir > 0 ? Math.max(...vs) : Math.min(...vs);
+    });
+    for (const m of METHODS) {
+      const v = T1[tier][m];
+      body.append(row(m === "Ours" ? "LoopCache (ours)" : m, v, COLS.map((c, i) => best[i] != null && v[i] === best[i]), m === "Ours" ? "ours" : null));
+    }
+  }
+  tb.append(thead, body);
+})();
+
+/* comparison rows + lightbox */
+(function rows() {
+  const host = document.getElementById("g-rows"), tierBox = document.getElementById("g-tier"), more = document.getElementById("g-more");
+  const lb = document.getElementById("lb"), lbCmp = document.getElementById("lb-cmp"), lbMethods = document.getElementById("lb-methods");
+  const lbTitle = document.getElementById("lb-title"), lbSub = document.getElementById("lb-sub"), lbPrompt = document.getElementById("lb-prompt");
+  let tier = "3.5", all = false, lbState = null;
+  const COLS6 = ["Full model"].concat(METHODS);
+
+  function render() {
+    for (const b of tierBox.querySelectorAll("button")) b.setAttribute("aria-checked", String(b.dataset.tier === tier));
+    const head = h("div", { class: "rows-head" }, ...COLS6.map((c, i) => h("span", { class: c === "Ours" ? "ours" : null },
+      c === "Ours" ? "LoopCache (ours)" : c, h("small", null, i === 0 ? "1.00×" : `${T1[tier][c][0].toFixed(2)}×`))));
+    const list = all ? DATA.gallery : DATA.gallery.slice(0, FIRST_ROWS);
+    const rowsEls = list.map(e => {
+      const note = tier === "3.5" ? NOTES[e.id] : null;
+      const cells = COLS6.map(c => {
+        const isRef = c === "Full model";
+        const btn = h("button", { class: "g-img", type: "button", "aria-label": isRef ? `Full model: ${oneLine(e.prompt)}` : `${NAME[c]}: open a comparison with the full model` },
+          h("img", { src: isRef ? gImg(e.id, "ref") : gImg(e.id, `${c.toLowerCase()}_${tier}`), alt: isRef ? "Full model" : NAME[c], width: "512", height: "512", loading: "lazy", decoding: "async" }));
+        btn.addEventListener("click", () => openLb(e, isRef ? "Ours" : c));
+        return h("figure", { class: "g-cell" + (c === "Ours" ? " is-ours" : "") }, btn);
+      });
+      return h("div", { class: "g-row" },
+        h("p", { class: "g-prompt", title: e.prompt }, h("span", { class: "mono" }, e.bench.toUpperCase()), oneLine(e.prompt)),
+        note ? h("p", { class: "g-note" }, note) : null,
+        h("div", { class: "g-imgs" }, ...cells));
+    });
+    host.replaceChildren(head, ...rowsEls);
+    more.hidden = all || DATA.gallery.length <= FIRST_ROWS;
+    more.textContent = `Show all ${DATA.gallery.length} rows`;
+  }
+  function openLb(e, m) {
+    lbState = { e, m };
+    lbCmp.replaceChildren(compare(gImg(e.id, "ref"), gImg(e.id, `${m.toLowerCase()}_${tier}`), e.prompt, "Full model", NAME[m]));
+    lbPrompt.textContent = `${e.bench}: “${oneLine(e.prompt)}”`;
+    renderLbMethods();
+    if (typeof lb.showModal === "function") lb.showModal(); else lb.setAttribute("open", "");
+  }
+  function renderLbMethods() {
+    const { e, m } = lbState;
+    lbTitle.textContent = NAME[m];
+    lbSub.textContent = `${T1[tier][m][0].toFixed(2)}×`;
+    lbMethods.replaceChildren(...METHODS.map(mm => {
+      const b = h("button", { class: "chip", type: "button", "aria-pressed": String(mm === m) }, NAME[mm]);
+      b.addEventListener("click", () => {
+        lbState.m = mm;
+        lbCmp.firstChild.update(gImg(e.id, `${mm.toLowerCase()}_${tier}`), NAME[mm]);
+        renderLbMethods();
+      });
+      return b;
+    }));
+  }
+  document.getElementById("lb-close").addEventListener("click", () => lb.close ? lb.close() : lb.removeAttribute("open"));
+  lb.addEventListener("click", ev => { if (ev.target === lb && lb.close) lb.close(); });
+  for (const b of tierBox.querySelectorAll("button")) b.addEventListener("click", () => { tier = b.dataset.tier; render(); });
+  radioKeys(tierBox, b => { tier = b.dataset.tier; render(); });
+  more.addEventListener("click", () => { all = true; render(); });
+  render();
+})();
+
+function radioKeys(group, pick) {
+  group.addEventListener("keydown", e => {
+    const items = [...group.querySelectorAll('[role="radio"]')];
+    const i = items.indexOf(document.activeElement);
+    if (i < 0) return;
+    const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!d) return;
+    const n = items[(i + d + items.length) % items.length];
+    n.focus(); pick(n); e.preventDefault();
+  });
+}
+
+/* copy bibtex */
+document.getElementById("copy-bib").addEventListener("click", async ev => {
+  const btn = ev.currentTarget, code = document.getElementById("bib-code");
+  try { await navigator.clipboard.writeText(code.textContent); btn.textContent = "Copied"; }
+  catch (_) {
+    const r = document.createRange(); r.selectNodeContents(code);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    btn.textContent = "Selected; press Ctrl+C";
+  }
+  setTimeout(() => { btn.textContent = "Copy"; }, 2200);
+});
+</script>
+</body>
+</html>
