@@ -417,7 +417,7 @@ footer { margin-top: clamp(64px, 8vw, 104px); padding-block: 28px 44px; border-t
     <p class="affils"><span><sup>1</sup>University of Auckland</span><span><sup>2</sup>Monash University</span><span><sup>*</sup>Corresponding author</span></p>
     <nav class="links" aria-label="Paper links">
       <a class="btn" data-link="arxiv" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg>arXiv</a>
-      <a class="btn" data-link="pdf" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>PDF</a>
+      <a class="btn" data-link="pdf" href="#" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>PDF</a>
       <a class="btn" data-link="code" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg>Code</a>
       <a class="btn is-ghost" href="#bibtex"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4h12v17l-6-4-6 4z"/></svg>BibTeX</a>
     </nav>
@@ -701,11 +701,11 @@ const oneLine = s => s.replace(/\s+/g, " ").trim();
 const gImg = (id, file) => `assets/img/gallery/${id}/${file}.webp`;
 const tImg = (id, file) => `assets/img/teaser/${id}/${file}.webp`;
 
-/* links */
+/* links; the PDF button stays hidden until its link exists (user, 2026-12-02) */
 for (const a of document.querySelectorAll("[data-link]")) {
   const url = LINKS[a.dataset.link];
-  if (url) { a.href = url; a.target = "_blank"; a.rel = "noopener"; }
-  else { a.removeAttribute("href"); a.setAttribute("aria-disabled", "true"); a.append(h("span", { class: "soon" }, "soon")); }
+  if (url) { a.href = url; a.target = "_blank"; a.rel = "noopener"; a.hidden = false; }
+  else if (!a.hidden) { a.removeAttribute("href"); a.setAttribute("aria-disabled", "true"); a.append(h("span", { class: "soon" }, "soon")); }
 }
 
 /* compare slider */
